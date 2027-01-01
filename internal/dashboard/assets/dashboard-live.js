@@ -1,12 +1,12 @@
-// Cirak dashboard: the live map on Home (D245). Polls /api/state/live through the core; DOM calls only (no markup from data, no inline style). Without it Home is the list of today.
+// Cirak dashboard: the live map on Home (D245). Polls /api/state/live through the core; DOM calls only. Without it Home is the list of today.
 (function () {
   'use strict';
   var D = window.cirakDash, doc = document, root = doc.getElementById('live'), svg = doc.getElementById('live-svg');
   if (!D || !root || !svg) { return; }
-  var W = {}, A = [], more = 0, extra = 0, key = '', recs = [], lastOk = Date.now(), raf = 0, MAX = 12;
+  var W = {}, A = [], more = 0, extra = 0, key = '', recs = [], lastOk = Date.now(), raf = 0;
   try { W = JSON.parse(doc.getElementById('live-words').textContent); } catch (x) { return; }
   var still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  var VK = 'cirak-live-view', mode = 'map'; // D247: one key, two words, try/catch
+  var VK = 'cirak-live-view', mode = 'map';
   try { var kept = window.localStorage.getItem(VK); if (kept === 'list') { mode = 'list'; } else if (kept !== null && kept !== 'map') { window.localStorage.removeItem(VK); } } catch (x) { mode = 'map'; }
   var PR = 'var(--primary)', BG = 'var(--bg)', TX = 'var(--text)', MU = 'var(--text-muted)', HL = 'var(--hairline)', AT = 'var(--attention)', ER = 'var(--error)', OP = 'var(--on-primary)';
   var K = { sw: 'stroke-width', fs: 'font-size', fw: 'font-weight', po: 'paint-order', lc: 'stroke-linecap', lj: 'stroke-linejoin', da: 'stroke-dasharray' };
@@ -33,8 +33,7 @@
     if (a.state === 'working') { return step(a) || t('state.working'); }
     return a.end ? t('end.' + a.end.kind) : t('state.' + a.state);
   }
-  function run(a) { return a.state === 'working' && !a.waiting; } // who waits does not move
-  // shapes on the line: [path, fill, stroke, width]
+  function run(a) { return a.state === 'working' && !a.waiting; }
   var R1 = 'M-6.5 0a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0', DOT = [['M-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0', 'F', '', 0]];
   var G = {
     read: [['M-5-7h6l4 4V7H-5z', 'F', 'B', 1.5], ['M-2.5 0h5M-2.5 3h5', '', 'B', 1.2]], command: [['M-9-6h18v12h-18z', 'F', 'B', 1.5], ['M-5.5-2.5l2.5 2.5-2.5 2.5M0 3h4.5', '', 'B', 1.5]],
@@ -44,7 +43,6 @@
   G.write = G.read;
   var IN = { read: 1, test: 1, net: 1, message: 1 }, PER = { read: 1500, write: 1500, command: 1100, test: 1500, git: 2100, message: 1300, think: 1800, helper: 1500, net: 1000 };
   var COL = { F: PR, B: BG, E: ER, '': 'none' };
-  // b: the sign at a face's corner
   function glyph(g, kind, isBad, b) {
     while (g.firstChild) { g.removeChild(g.firstChild); }
     (isBad ? bad : G[kind] || []).forEach(function (q) {
@@ -53,17 +51,17 @@
   }
   function build() {
     while (svg.firstChild) { svg.removeChild(svg.firstChild); }
-    var P = [], GAP = 20, N = recs.length, st = (360 - GAP * Math.max(1, new Set(recs.map(function (r) { return r.a.project; })).size)) / Math.max(1, N), d = -st - 6, last = null;
+    var P = [], N = recs.length, full = N > 6, GAP = full ? 10 : 20, st = (360 - GAP * Math.max(1, new Set(recs.map(function (r) { return r.a.project; })).size)) / Math.max(1, N), d = -st - 6, last = null;
     recs.forEach(function (r) {
       if (r.a.project !== last) { if (last !== null) { d += GAP; } last = r.a.project; P.push({ name: last, from: d + 4, to: 0 }); }
       r.d = d + st / 2; P[P.length - 1].to = r.d + st / 2 - 4; d += st;
-      r.r = COS(r.d * PI / 180) < -0.5 ? 103 : 114;
+      r.r = COS(r.d * PI / 180) < -0.5 ? 106 : COS(r.d * PI / 180) > 0.75 ? 110 : 118;
     });
     P.forEach(function (p, j) {
-      var a = pt(174, p.from), b = pt(174, p.to), big = p.to - p.from > 180 ? 1 : 0;
+      var a = pt(186, p.from), b = pt(186, p.to), big = p.to - p.from > 180 ? 1 : 0;
       p.on = recs.some(function (r) { return r.a.project === p.name && on(r.a); });
-      n('path', { d: 'M' + a[0] + ' ' + a[1] + 'A174 174 0 ' + big + ' 1 ' + b[0] + ' ' + b[1], fill: 'none', stroke: p.on ? PR : HL, sw: '2.5', lc: 'round' }, svg);
-      var low = ((p.from + p.to) / 2 % 360 + 360) % 360, lw = low > 95 && low < 265, rr = lw ? 188 : 179, u = pt(rr, lw ? p.to : p.from), v = pt(rr, lw ? p.from : p.to);
+      n('path', { d: 'M' + a[0] + ' ' + a[1] + 'A186 186 0 ' + big + ' 1 ' + b[0] + ' ' + b[1], fill: 'none', stroke: p.on ? PR : HL, sw: '2.5', lc: 'round' }, svg);
+      var low = ((p.from + p.to) / 2 % 360 + 360) % 360, lw = low > 95 && low < 265, rr = lw ? 200 : 191, u = pt(rr, lw ? p.to : p.from), v = pt(rr, lw ? p.from : p.to);
       n('path', { id: 'lp' + j, d: 'M' + u[0] + ' ' + u[1] + 'A' + rr + ' ' + rr + ' 0 ' + big + ' ' + (lw ? 0 : 1) + ' ' + v[0] + ' ' + v[1], fill: 'none' }, svg);
       var tx = n('text', { fs: '13', fw: '600', fill: p.on ? TX : MU }, svg), tp = n('textPath', { href: '#lp' + j, startOffset: '50%' }, tx);
       // whole, or cut at its end with an ellipsis
@@ -84,7 +82,7 @@
       r.bg = n('circle', { cx: X + 17, cy: Y - 17, r: 9, fill: AT }, r.link);
       r.bang = n('text', { x: X + 17, y: Y - 12.5, fs: '13', fw: '700', fill: 'var(--on-attention)' }, r.link);
       r.sg = n('g', { transform: 'translate(' + bx + ' ' + by + ')' }, r.link); n('circle', { r: 11, fill: PR, stroke: BG, sw: '2' }, r.sg); r.bi = n('g', { transform: 'scale(0.75)' }, r.sg);
-      r.nm = n('text', { x: X, y: up ? Y - 43 : Y + 39, fs: '14.5', fw: '600', fill: TX, po: 'stroke', stroke: BG, sw: '4' }, svg);
+      r.nm = n('text', { x: X, y: up ? Y - (full ? 30 : 43) : Y + 39, fs: '14.5', fw: '600', fill: TX, po: 'stroke', stroke: BG, sw: '4' }, svg);
       r.jb = n('text', { x: X, y: up ? Y - 28 : Y + 54, fs: '13.5', fill: MU, po: 'stroke', stroke: BG, sw: '4' }, svg);
     });
     recs.ctr = n('circle', { cx: 180, cy: 172, r: 43, fill: BG, sw: '3' }, svg);
@@ -103,7 +101,7 @@
       r.link.setAttribute('href', a.href); r.link.setAttribute('opacity', on(a) ? '1' : '0.6');
       r.link.setAttribute('aria-label', [who(a), a.project, said(a)].join(', '));
       r.bang.textContent = yel ? '!' : ''; r.bg.setAttribute('visibility', yel ? 'visible' : 'hidden');
-      r.nm.textContent = who(a); r.jb.textContent = (a.short_job || '').replace(/^(.{14}).{2,}$/, '$1…');
+      r.nm.textContent = who(a); r.jb.textContent = (recs.length > 6 ? '' : a.short_job || '').replace(/^(.{14}).{2,}$/, '$1…');
       if (w) { k++; }
     });
     recs.num.textContent = String(k);
@@ -182,7 +180,7 @@
     });
     g('live-latest').hidden = !ev.length;
   }
-  function fits(c, p) { return c <= MAX && c * 26 <= 360 - 20 * p; }
+  function fits(c, p) { return c <= 6 || c * 36 <= 360 - 10 * p; }
   function pick() {
     var ps = [], show = [];
     A.forEach(function (a) { if (ps.indexOf(a.project) < 0) { ps.push(a.project); } });

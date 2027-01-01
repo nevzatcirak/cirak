@@ -136,8 +136,9 @@ func TestTheOldListOfWhoWorksIsHiddenWhileTheLiveSectionStands(t *testing.T) {
 func TestTheMapKeepsTheGeometryAndTheTextSizesOfThePrototype(t *testing.T) {
 	m := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(workers(8, 4, "p")...)}}})[0]
 	for _, l := range m.Links {
-		if d := math.Hypot(l.Cx-180, l.Cy-172); math.Abs(d-114) > 0.01 && math.Abs(d-103) > 0.01 {
-			t.Errorf("a face at %v from the middle, not 114 or 103", d)
+		d, c := math.Hypot(l.Cx-180, l.Cy-172), (172-l.Cy)/math.Hypot(l.Cx-180, l.Cy-172)
+		if want := map[bool]float64{true: 110, false: 118}[c > 0.75]; c < -0.5 && math.Abs(d-106) > 0.01 || c >= -0.5 && math.Abs(d-want) > 0.01 {
+			t.Errorf("a face at %v from the middle (cos %.2f): 106 in the lower part, 110 in the top, 118 elsewhere", d, c)
 		}
 	}
 	if len(m.Names) != 8 || len(m.Jobs) != 8 {
@@ -146,8 +147,13 @@ func TestTheMapKeepsTheGeometryAndTheTextSizesOfThePrototype(t *testing.T) {
 	if m.Num != "8" || m.Cap != "work now" {
 		t.Errorf("the middle: %q %q", m.Num, m.Cap)
 	}
+	for _, d := range m.Arcs {
+		if v := numRe.FindAllString(d, -1); v[2] != "186" || math.Abs(math.Hypot(mustF(v[0])-180, mustF(v[1])-172)-186) > 0.2 {
+			t.Errorf("a project arc at radius %s from %s %s: %s", v[2], v[0], v[1], d)
+		}
+	}
 	for _, l := range m.Labels {
-		if r := numRe.FindAllString(l.D, -1); r[2] != "179" && r[2] != "188" {
+		if r := numRe.FindAllString(l.D, -1); r[2] != "191" && r[2] != "200" {
 			t.Errorf("the name of a project is written at radius %s", r[2])
 		}
 	}
@@ -245,3 +251,67 @@ func TestTheRowsKeepModelAndToolWholeAndOneRuleStandsBetweenTheLists(t *testing.
 		}
 	}
 }
+
+// the layout of the desk (#3077): with 1 to 10 agents in 1 to 8 projects no name lies on a face, on an arc or on another name, and above 6 drawn agents the job lines stay off the map
+func TestNoNameLiesOnAFaceAnArcOrAnotherNameAndManyAgentsHaveNoJobLines(t *testing.T) {
+	type box struct{ x0, x1, y0, y1 float64 }
+	for n := 1; n <= 10; n++ {
+		for p := 1; p <= 8 && p <= n; p++ {
+			m := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(workers(n, p, "pr")...)}}})[0]
+			if len(m.Names) != len(m.Links) || len(m.Names) < min(n, 6) || len(m.Names) > n {
+				t.Fatalf("%d agents in %d projects: %d names, %d faces (six are always drawn, none more than there are)", n, p, len(m.Names), len(m.Links))
+			}
+			var boxes []box
+			for _, nm := range m.Names {
+				w := 7.5 * float64(len([]rune(nm.Text)))
+				boxes = append(boxes, box{nm.X - w/2, nm.X + w/2, nm.Y - 11, nm.Y + 3})
+			}
+			for i, b := range boxes {
+				for j := i + 1; j < len(boxes); j++ {
+					c := boxes[j]
+					if b.x0 < c.x1 && c.x0 < b.x1 && b.y0 < c.y1 && c.y0 < b.y1 {
+						t.Errorf("%d agents, %d projects: the names %q and %q cover each other", n, p, m.Names[i].Text, m.Names[j].Text)
+					}
+				}
+				for _, l := range m.Links {
+					if cx, cy := math.Max(b.x0, math.Min(l.Cx, b.x1)), math.Max(b.y0, math.Min(l.Cy, b.y1)); math.Hypot(cx-l.Cx, cy-l.Cy) < 21 {
+						t.Errorf("%d agents, %d projects: the name %q lies on a face", n, p, m.Names[i].Text)
+					}
+				}
+				for _, d := range m.Arcs {
+					v := numRe.FindAllString(d, -1)
+					f := func(k int) float64 { x, _ := strconv.ParseFloat(v[k], 64); return x }
+					a0, a1 := math.Atan2(f(0)-180, 172-f(1)), math.Atan2(f(7)-180, 172-f(8))
+					turn := func(u float64) float64 { return math.Mod(u-a0+4*math.Pi, 2*math.Pi) }
+				grid:
+					for x := b.x0; x <= b.x1; x += 2 {
+						for y := b.y0; y <= b.y1; y += 2 {
+							if math.Abs(math.Hypot(x-180, y-172)-f(2)) < 3 && turn(math.Atan2(x-180, 172-y)) <= turn(a1) {
+								t.Errorf("%d agents, %d projects: the arc crosses the name %q", n, p, m.Names[i].Text)
+								break grid
+							}
+						}
+					}
+				}
+			}
+			for _, nm := range m.Names {
+				for _, l := range m.Links {
+					if math.Abs(l.Cx-nm.X) < 0.01 && nm.Y < l.Cy {
+						if want := map[bool]float64{true: 30, false: 43}[len(m.Names) > 6]; math.Abs(l.Cy-nm.Y-want) > 0.01 {
+							t.Errorf("%d drawn: the name above a face is %v above its middle, not %v", len(m.Names), l.Cy-nm.Y, want)
+						}
+					}
+				}
+			}
+			if len(m.Names) > 6 {
+				for _, j := range m.Jobs {
+					if j.Text != "" {
+						t.Errorf("%d agents: the job %q stays off the map above 6", n, j.Text)
+					}
+				}
+			}
+		}
+	}
+}
+
+func mustF(x string) float64 { f, _ := strconv.ParseFloat(x, 64); return f }
