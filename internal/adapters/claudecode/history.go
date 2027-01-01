@@ -131,6 +131,10 @@ type Record struct {
 	DeniedIDs []string `json:"denied_ids,omitempty"`
 	// Evidence is the closed start evidence of the run (ADR-041 T4), on its turn_end only; NOT part of the read_session_history projection.
 	Evidence *StartEvidence `json:"start_evidence,omitempty"`
+	// Model and StopReason (LIVE-1, #3001), on a turn_end only, additive and NOT part of the read_session_history projection: the model id the run's own init event named ("" when it named none),
+	// and the Bridge's own word for a run it ended at a limit (limit_turns, limit_budget, limit_time; "" otherwise). They let the console tell, after a restart, how the last run of an agent ended.
+	Model      string `json:"model,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
 
 	OriginalKind string `json:"original_kind,omitempty"`
 	OriginalSize int64  `json:"original_size,omitempty"`
@@ -166,6 +170,8 @@ type TurnEnd struct {
 	// DeniedIDs are the tool_use ids of the result's permission_denials (TOOL-OUTCOME); the store bounds and closes them. No usage counts: result.usage is UNVERIFIED for the
 	// pinned CLI (ADR-041 3.1) and TestT0UnverifiedFieldsHaveNoDecoder keeps it undecoded until a capture shows it.
 	DeniedIDs []string
+	// Model and StopReason are written on the turn_end as they are, once closed (LIVE-1, #3001): see Record.
+	Model, StopReason string
 }
 
 // ReadResult is the readable history of one session. Corrupt is set when reading
@@ -352,7 +358,7 @@ func (s *Store) EndTurn(uuid, exec string, e TurnEnd) error {
 	e, invalid := e.closed()
 	rec := Record{Kind: KindTurnEnd, ExecutionID: exec, State: e.State, Row: e.Row, Reason: e.Reason, Subtype: e.Subtype,
 		TerminalReason: e.TerminalReason, Denials: e.Denials, NumTurns: e.NumTurns, ExitClass: e.ExitClass, CostUSD: e.CostUSD, Detail: e.Detail, Evidence: cleanEvidence(e.Evidence),
-		DeniedIDs: cleanDeniedIDs(e.DeniedIDs)}
+		DeniedIDs: cleanDeniedIDs(e.DeniedIDs), Model: cleanWord(e.Model, 64), StopReason: cleanWord(e.StopReason, 32)}
 	err = s.write(uuid, st, rec, nil)
 	delete(st.turns, exec)
 	if err == nil && invalid {
@@ -746,4 +752,60 @@ func cleanDeniedIDs(ids []string) []string {
 		}
 	}
 	return out
+}
+
+// cleanWord keeps s when it is a plain word of at most max characters (letters, digits and . _ : [ ] -), else "" (LIVE-1, #3001).
+func cleanWord(s string, max int) string {
+	if len(s) > max {
+		return ""
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == ':' || r == '[' || r == ']' || r == '-') {
+			return ""
+		}
+	}
+	return s
+}
+
+// Tail returns the newest records of a session from the END of its newest segment: at most maxBytes are read (the first, cut line is dropped), once, and the records that do not parse are skipped. It
+// is for the console's live view (LIVE-1, #3001): the latest steps of an agent after a restart, or of one that finished. A session with no record gives none and no error. The read stops at what
+// a segment holds: a run older than that is not looked for.
+func (s *Store) Tail(uuid string, maxBytes int64) ([]Record, error) {
+	if !ValidUUID(uuid) {
+		return nil, errors.New("claudecode: invalid session uuid")
+	}
+	if maxBytes <= 0 {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	segs, err := s.segments(uuid)
+	if err != nil || len(segs) == 0 {
+		return nil, err
+	}
+	data, cut, err := readTail(s.dirf, segmentName(uuid, segs[len(segs)-1]), maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	if cut { // the read began inside a line
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			data = data[i+1:]
+		} else {
+			return nil, nil
+		}
+	}
+	var out []Record
+	for len(data) > 0 {
+		var ln []byte
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			ln, data = data[:i], data[i+1:]
+		} else {
+			ln, data = data, nil
+		}
+		var r Record
+		if json.Unmarshal(ln, &r) == nil && r.V == 1 && r.Kind != "" {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }

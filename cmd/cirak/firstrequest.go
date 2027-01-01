@@ -134,12 +134,16 @@ func (f firstRequests) modelOf(dir string, of func(overlay.WorkspaceRecord) map[
 }
 
 // KeepAgentModel keeps the model a request named as the agent's; a directory that is no agent's keeps nothing. Only the Bridge calls it, after a request was accepted.
-func (f firstRequests) KeepAgentModel(ctx context.Context, dir, model string) {
-	if id, agent, ok := f.agentOf(dir); ok && f.store != nil {
-		if err := f.store.SetAgentModel(ctx, id, agent, model); err != nil {
-			log.Printf("model: %s/%s not kept: %v", id, agent, err)
-		}
+func (f firstRequests) KeepAgentModel(ctx context.Context, dir, model string) bool {
+	id, agent, ok := f.agentOf(dir)
+	if !ok || f.store == nil {
+		return false
 	}
+	if err := f.store.SetAgentModel(ctx, id, agent, model); err != nil {
+		log.Printf("model: %s/%s not kept: %v", id, agent, err)
+		return false
+	}
+	return true
 }
 
 // KeepRanModel keeps the model the stream said a run in this directory uses: the runner's own hook, with the same shape rules.
@@ -215,6 +219,21 @@ func modelsOf(st *overlay.Store) (asked, ran map[string]map[string]string) {
 		}
 	}
 	return asked, ran
+}
+
+// shortJobsOf reads, in one pass, the short job kept for each agent of each workspace, by workspace ID (STORE-3041: the one store of the agent's words). None when it cannot be read.
+func shortJobsOf(st *overlay.Store) map[string]map[string]string {
+	recs, err := st.WorkspaceRecords()
+	if err != nil {
+		return nil
+	}
+	out := map[string]map[string]string{}
+	for _, r := range recs {
+		if len(r.ShortJobs) > 0 {
+			out[r.ID] = r.ShortJobs
+		}
+	}
+	return out
 }
 
 // archiveRemains says whether an archive of this workspace and agent is still listed. A list that cannot be read, or has an unreadable entry, says yes: nothing is forgotten on a doubt.

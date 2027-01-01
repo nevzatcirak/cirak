@@ -104,6 +104,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		var wdir string
 		var werr error
 		if a.Project != "" {
+			if a.ShortJob != "" {
+				ctx = WithShortJob(ctx, a.ShortJob) // LIVE-1: kept with the agent by the workspace source
+			}
 			if a.Agent == "" { // D169: a new agent with no name is a craft of the list chosen by the title's plain words (the source knows which names are free)
 				ctx = WithAgentTitle(ctx, a.Title)
 			}
@@ -209,7 +212,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if rightsWord(res.Rights) == "work" {
 		profile = profileWorker // CHAT-TRUTH #2750: a session that writes and runs commands is no "read_only" one, whatever its rights word says beside it
 	}
-	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", ShortJob: a.ShortJob, Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
 	if profile == profileWorker {
 		out.Tools = strings.Join(claudeToolsOf("work"), ",")
 	} else {
@@ -225,9 +228,15 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	}
 	out.TitleNote = titleNote(a, out)
 	if a.Model != "" { // MODEL-PER-AGENT-2: the model the agent was asked to keep, written by the Bridge once the session exists
-		out.Model = a.Model
-		if s.AgentModels != nil {
-			s.AgentModels.KeepAgentModel(ctx, createDir, a.Model)
+		kept := s.AgentModels != nil && s.AgentModels.KeepAgentModel(ctx, createDir, a.Model)
+		if kept {
+			out.Model = a.Model // the agent's model: it holds for every later prompt
+		} else {
+			// not kept (a session opened by root, a layout 1 workspace, a record that could not be written): say so, and let the first prompt use it once
+			out.ModelNote = "the model holds for the first prompt of this session only: this session has no agent record to keep it in; name model in a prompt to change it"
+			if s.AgentModels != nil {
+				s.holdModelOnce(createDir, a.Model)
+			}
 		}
 	}
 	ev.created = true

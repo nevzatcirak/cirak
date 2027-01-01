@@ -7,11 +7,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
@@ -111,7 +110,7 @@ type CatalogAgent struct {
 	Name      string `json:"name"`
 	Directory string `json:"directory"`
 	Running   bool   `json:"running"`
-	// Model is the model the agent was last asked to use; ModelRan the model its last run really used and ModelRanShort its readable form ("Opus 5.6"): each absent when it is not known, and the asked
+	// Model is the model the agent was last asked to use; ModelRan the model of its last run that named one and ModelRanShort its readable form ("Opus 5.6"): each absent when it is not known, and the asked
 	// model is never shown in place of the one that ran (MODEL-PER-AGENT-2).
 	Model         string `json:"model,omitempty"`
 	ModelRan      string `json:"model_ran,omitempty"`

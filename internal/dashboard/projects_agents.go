@@ -26,6 +26,12 @@ type ProjectAgentRow struct {
 	RunStarted time.Time
 	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
 	Title string
+	// Session (LIVE-1, #3001) is the uuid of the agent's newest session (the name of its newest transcript), "" when none is known; the live view reads the end of that session's record for an agent
+	// the Bridge has not seen work. ShortJob is the one or two words the agent's job was given (create_session's short_job), "" when none.
+	Session, ShortJob string
+	// ModelRanShort (MODEL-PER-AGENT-2, #3017) is the readable form of the model the agent's last run that named one really used ("Opus 5.6"), from the workspace's record; "" when it is not known. It is
+	// never the model that was asked for. The live map shows it when no live view of a run names a model.
+	ModelRanShort string
 	// FirstRequest (HOME-WORDS, #2884, D237 (3)) is the first request a person gave the agent, kept once in its workspace's record (one line, at most 200 characters, secrets masked). "" for an agent that has none (every older agent). The job of a row is its Title, else this.
 	FirstRequest string
 	// Waiting (HOME-WORDS, #2884, D237 (2)) says a run of this agent waits for the person: a permission or a question of its session is open. The merge request that waits is told apart (Merges of the model).

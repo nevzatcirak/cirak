@@ -101,7 +101,7 @@ type Session struct {
 	Rights string `json:"rights,omitempty"`
 	// Limits is what a run of this session may use: turns and minutes (RUN-LIMITS, #2773). get_session of a Claude Code session only.
 	Limits *execution.RunLimits `json:"limits,omitempty"`
-	// Model is the model the agent of this session was last asked to use; ModelRan is the model its last run really used, as the harness said it, and ModelRanShort its readable form
+	// Model is the model the agent of this session was last asked to use; ModelRan is the model of its last run that named one, as the harness said it, and ModelRanShort its readable form
 	// ("Opus 5.6") made by a rule. Each is absent when it is not known: the asked model is never shown in place of the one that ran (MODEL-PER-AGENT-2). get_session of a Claude Code session only.
 	Model         string `json:"model,omitempty"`
 	ModelRan      string `json:"model_ran,omitempty"`
@@ -210,6 +210,9 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "title":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(maxCreateTitle)
+		case "short_job":
+			p.MinLength = intp(1)
+			p.MaxLength = intp(MaxShortJob)
 		case "execution_id":
 			p.MinLength = intp(1)
 		case "timeout_s":

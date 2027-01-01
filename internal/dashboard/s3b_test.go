@@ -97,9 +97,22 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 // tests of theme.js, not here (#591 P3-3).
 func localStorageUse(name, code string) []string {
 	n := strings.Count(code, "localStorage")
+	if name == scriptLive { // D247 (FIX-3041, #3050): the live map keeps its one choice, Map or List, under ONE key, as one of two words
+		var bad []string
+		if n == 0 {
+			return []string{scriptLive + " does not use localStorage"}
+		}
+		if got := regexp.MustCompile(`window\.localStorage\.(getItem|setItem|removeItem)\(VK[,)]`).FindAllString(code, -1); len(got) != n {
+			bad = append(bad, scriptLive+" touches localStorage other than get/set/remove of VK")
+		}
+		if !regexp.MustCompile(`var VK = 'cirak-live-view',`).MatchString(code) {
+			bad = append(bad, scriptLive+": VK is not the key 'cirak-live-view'")
+		}
+		return bad
+	}
 	if name != scriptTheme {
 		if n > 0 {
-			return []string{name + " uses localStorage (only theme.js may, for the theme key)"}
+			return []string{name + " uses localStorage (only theme.js for the theme key and dashboard-live.js for its one key may)"}
 		}
 		return nil
 	}
@@ -470,5 +483,49 @@ func TestS3bExecutionsFootnoteSaysTheListIsCapped(t *testing.T) {
 	_, body, _ := getBody(t, s3Handler(newS3Src(), ""), "/executions")
 	if !strings.Contains(body, "at most the newest 200 executions") {
 		t.Error("the executions page does not say that the list is capped at 200")
+	}
+}
+
+// D247 (FIX-3041, #3050): the list of scripts that may touch localStorage gains exactly dashboard-live.js and its key `cirak-live-view`.
+func TestS3bLocalStorageIsAlsoForTheLiveMapsOneKeyOnly(t *testing.T) {
+	good := "(function () { var VK = 'cirak-live-view', mode = 'map'; try { var v = window.localStorage.getItem(VK); window.localStorage.setItem(VK, 'list'); window.localStorage.removeItem(VK); } catch (x) {} })();"
+	if got := localStorageUse(scriptLive, good); len(got) != 0 {
+		t.Errorf("the detector refuses the allowed use: %v", got)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "getItem(VK)", "getItem('other')", 1), strings.Replace(good, "'cirak-live-view'", "'cirak-theme'", 1), good + " window.localStorage.clear();",
+		good + " var s = window.localStorage;", good + " window.localStorage.setItem(K, 'dark');", "(function () {})();",
+	} {
+		if len(localStorageUse(scriptLive, bad)) == 0 {
+			t.Errorf("the detector accepts %q", bad)
+		}
+	}
+	for _, other := range []string{scriptCore, scriptList, scriptTheme} {
+		if other != scriptTheme && len(localStorageUse(other, good)) == 0 {
+			t.Errorf("%s may use localStorage", other)
+		}
+	}
+	if len(localStorageUse(scriptTheme, good)) == 0 {
+		t.Error("theme.js may keep the live map's key")
+	}
+	raw, err := os.ReadFile("assets/" + scriptLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := localStorageUse(scriptLive, string(raw)); len(got) != 0 {
+		t.Errorf("the real script: %v", got)
+	}
+	n := 0
+	for _, name := range allScripts {
+		b, err := os.ReadFile("assets/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "localStorage") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d scripts use localStorage, want exactly 2: theme.js and dashboard-live.js", n)
 	}
 }

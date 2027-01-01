@@ -117,7 +117,8 @@ func TestT0ParentToolUseIDIsKeptAsAThread(t *testing.T) {
 }
 
 // OBSERVED: system/init (headless: "The `system/init` event reports session metadata including the model, tools, MCP servers, and loaded plugins.").
-// The decoder carries tools, MCP servers and plugins (names for D81) and, since MODEL-PER-AGENT-2 (#3017), the MODEL, kept only in the shape of a model id: it is the model the run really used.
+// The decoder carries tools, MCP servers and plugins (names for D81) and, since LIVE-1 (#3001), the MODEL (ADR-041 T4 said it would, with this test updated on purpose): bounded ASCII, only
+// to say which model a run used (the console's live view); no check, no decision and no answer of a tool reads it.
 func TestT0InitCarriesToolsMCPPluginsAndTheModel(t *testing.T) {
 	evs, _ := t0Play(t, `{"type":"system","subtype":"init","session_id":"`+testUUID+`","cwd":"/r","model":"claude-x","permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.325",`+
 		`"tools":["Read","Bash"],"mcp_servers":[{"name":"a","status":"pending"}],"plugins":[{"name":"p1","path":"/p/p1"}],"plugin_errors":[],"mcp_server_errors":[]}`)
@@ -126,7 +127,7 @@ func TestT0InitCarriesToolsMCPPluginsAndTheModel(t *testing.T) {
 		t.Fatalf("init %+v", i)
 	}
 	if i.Model != "claude-x" {
-		t.Fatalf("init model %q", i.Model)
+		t.Errorf("the model is %q", i.Model)
 	}
 }
 

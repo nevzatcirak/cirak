@@ -354,8 +354,10 @@ type CreateInput struct {
 	Resources *Resources `json:"resources,omitempty" jsonschema:"with project, for a workspace made now: what it gets, each field optional (the project's value when left out), at most the project's ceiling"`
 	// Model (MODEL-PER-AGENT-2, D225) is the model the new agent is asked to use for its prompts until a prompt names another (which then becomes its model): Claude Code sessions only, from the same closed
 	// list as a prompt's model. Nothing runs at create, so nothing is asked of the model now; it is kept with the agent.
-	Model          string `json:"model,omitempty" jsonschema:"claudecode only: the model this agent uses for its prompts until a prompt names another; the same list as send_prompt's model (see get_harness_capabilities claudecode.models)"`
-	Title          string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's scientist name"`
+	Model string `json:"model,omitempty" jsonschema:"claudecode only: the model this agent uses for its prompts until a prompt names another; the same list as send_prompt's model (see get_harness_capabilities claudecode.models)"`
+	Title string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's scientist name"`
+	// ShortJob (LIVE-1, #3001, D245 item 8) is the agent's job in one or two words, shown under its name on the console's live map. Only with project; kept with the agent.
+	ShortJob       string `json:"short_job,omitempty" jsonschema:"with project: the agent's job in one or two words (18 characters at most, one line, refused when longer), written in the language of the person; the console shows it under the agent's name. Without it the workspace's name is shown"`
 	IdempotencyKey string `json:"idempotency_key"`
 }
 
@@ -366,7 +368,9 @@ type CreateOutput struct {
 	// Limits is what a run of the new session may use: turns and minutes (RUN-LIMITS, #2773); claudecode sessions only.
 	Limits *execution.RunLimits `json:"limits,omitempty"`
 	// Model is the model the new agent was asked to keep (MODEL-PER-AGENT-2), as given; omitted when none was given.
-	Model     string `json:"model,omitempty"`
+	Model string `json:"model,omitempty"`
+	// ModelNote says, in plain words, that a model that was asked for is NOT the agent's (it could not be kept): it holds for the first prompt only. Absent when the model was kept or none was given.
+	ModelNote string `json:"model_note,omitempty"`
 	SessionID string `json:"session_id"`
 	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the
 	// session's directory is in its workspace.
@@ -376,7 +380,9 @@ type CreateOutput struct {
 	// (RUN-ANSWERS, #3019); absent when none was.
 	Title     string `json:"title"`
 	TitleNote string `json:"title_note,omitempty"`
-	Created   bool   `json:"created"`
+	// ShortJob is the short job that was kept with the agent (LIVE-1, #3001); absent when none was given.
+	ShortJob string `json:"short_job,omitempty"`
+	Created  bool   `json:"created"`
 	// Replay is true only on an answer that is a recorded outcome returned again for the same
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays
 	// true on a replay: this field is how a client tells a replay from the first answer.
@@ -609,6 +615,12 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	default:
 		return nil, execution.Fail("INVALID_INPUT", "harness must be opencode or claudecode")
 	}
+	if !validShortJob(a.ShortJob) {
+		return nil, execution.Fail("INVALID_INPUT", "short_job must be 1 to 18 characters on one line, with no control character; it is never cut")
+	}
+	if a.ShortJob != "" && a.Project == "" {
+		return nil, execution.Fail("INVALID_INPUT", "short_job goes with project: it is kept with the project's agent")
+	}
 	if a.Agent != "" && (a.Project == "" || !agentName.MatchString(a.Agent)) {
 		return nil, execution.Fail("INVALID_INPUT", "agent is a name of 1 to 16 lower-case letters, digits and dashes, and goes with project")
 	}
@@ -703,6 +715,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	}
 	if r := a.Resources; r != nil { // RESOURCES-BY-JOB: part of the request only when given, so every earlier key keeps its fingerprint
 		parts = append(parts, fmt.Sprintf("resources:%d/%d/%d/%d", r.MemoryMiB, r.CPUs, r.Agents, r.DiskGiB))
+	}
+	if a.ShortJob != "" { // LIVE-1: part of the request only when given, so every earlier key keeps its fingerprint
+		parts = append(parts, "job:"+a.ShortJob)
 	}
 	fp := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)

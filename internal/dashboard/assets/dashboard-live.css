@@ -1,0 +1,4 @@
+/* LIVE-2 (#3002, D245), FIX-3041 (#3050): the live map's own rules; dashboard.css has no room left and its cap is not raised. Only Home links it, and only where the live section stands. */
+.live-bar{display:flex;gap:var(--space-3);align-items:center;justify-content:space-between}.live-bar [aria-pressed="true"]{background:var(--primary);color:var(--on-primary)}.live svg{display:block;width:100%;max-width:35rem;margin:0 auto}.live ul{list-style:none;padding:0}.live-bad{color:var(--error)}@media(min-width:900px){.live-cols{display:grid;grid-template-columns:1.1fr 1fr;gap:var(--space-6)}}
+/* FIX-3041-4 (#3071): the model and the tool stand one under the other at the right of a row, neither broken; one rule between the list and "Son olanlar" */
+.hrow-meta{display:flex;flex-direction:column;align-items:flex-end;flex:none;text-align:right;white-space:nowrap}.hrow-meta span{white-space:nowrap}#live-now li:last-child .hrow{border-bottom:0}

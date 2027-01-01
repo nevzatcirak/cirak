@@ -421,7 +421,7 @@ func (s *Store) setAgentText(ctx context.Context, id, agent, text string, max in
 	return written && err == nil, err
 }
 
-// SetAgentModel keeps the model an agent was last asked to use (replacing an earlier one); SetRanModel keeps the model its last run really used. Only the Bridge calls them. A model of
+// SetAgentModel keeps the model an agent was last asked to use (replacing an earlier one); SetRanModel keeps the model of its last run that named one (a later run whose stream names none leaves the older one). Only the Bridge calls them. A model of
 // another shape, an agent name of another shape, an unknown record or a removed workspace's record (nothing is written into it) write nothing.
 func (s *Store) SetAgentModel(ctx context.Context, id, agent, model string) error {
 	return s.setModel(ctx, id, agent, model, func(r *WorkspaceRecord) *map[string]string { return &r.AgentModels })

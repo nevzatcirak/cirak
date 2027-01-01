@@ -252,6 +252,12 @@
           "maxLength": 4096,
           "type": "string"
         },
+        "short_job": {
+          "description": "with project: the agent's job in one or two words (18 characters at most, one line, refused when longer), written in the language of the person; the console shows it under the agent's name. Without it the workspace's name is shown",
+          "maxLength": 18,
+          "minLength": 1,
+          "type": "string"
+        },
         "subdirectory": {
           "maxLength": 1024,
           "type": "string"
@@ -308,6 +314,9 @@
             "model": {
               "type": "string"
             },
+            "model_note": {
+              "type": "string"
+            },
             "profile": {
               "type": "string"
             },
@@ -321,6 +330,9 @@
               "type": "string"
             },
             "session_id": {
+              "type": "string"
+            },
+            "short_job": {
               "type": "string"
             },
             "title": {

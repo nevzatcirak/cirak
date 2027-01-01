@@ -12,10 +12,11 @@ import (
 
 // memModels is an AgentModelRecord in memory: what the Bridge keeps, and what the runner's hook says ran.
 type memModels struct {
-	mu    sync.Mutex
-	asked map[string]string
-	ran   map[string]string
-	keeps []string
+	mu     sync.Mutex
+	asked  map[string]string
+	ran    map[string]string
+	keeps  []string
+	refuse bool // the record cannot keep it (a root-form session, a layout 1 workspace, a store error)
 }
 
 func newMemModels() *memModels {
@@ -28,11 +29,15 @@ func (m *memModels) AgentModel(dir string) string {
 	return m.asked[dir]
 }
 func (m *memModels) RanModel(dir string) string { m.mu.Lock(); defer m.mu.Unlock(); return m.ran[dir] }
-func (m *memModels) KeepAgentModel(_ context.Context, dir, model string) {
+func (m *memModels) KeepAgentModel(_ context.Context, dir, model string) bool {
+	if m.refuse {
+		return false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.asked[dir] = model
 	m.keeps = append(m.keeps, dir+"="+model)
+	return !m.refuse
 }
 
 // MODEL-PER-AGENT-2 (#3017): a model a prompt names becomes the agent's once the prompt is accepted; the next prompt without one runs with it and says where it came from; a model the closed
@@ -155,5 +160,38 @@ func TestCreateSessionKeepsTheAgentsModelAndRefusesOneOutsideTheList(t *testing.
 	out = e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", IdempotencyKey: "key-cc-model04"})
 	if out.Model != "" || len(rec.keeps) != 1 {
 		t.Fatalf("no model: out %q, kept %v", out.Model, rec.keeps)
+	}
+}
+
+// FIX-3083 (C's P2 of #3084): where the record cannot keep the model (a root-form session, a layout 1 workspace, a store error) the answer does not say it is the agent's: no `model`, a plain `model_note`,
+// and the first prompt of that session still runs with it, once.
+func TestCreateSaysAModelIsTheAgentsOnlyWhenTheRecordKeptIt(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, nil)
+	rec := newMemModels()
+	rec.refuse = true
+	e.s.AgentModels = rec
+	sub := e.mkdirs(e.rootB, "w1")
+	gitAt(t, sub)
+	out := e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", Model: "opus", IdempotencyKey: "key-cc-model11"})
+	if out.Model != "" || !strings.Contains(out.ModelNote, "first prompt of this session only") {
+		t.Fatalf("a model the record could not keep: model %q, note %q", out.Model, out.ModelNote)
+	}
+	dir := f.calls[0].Dir
+	if asked, from := e.s.promptModel(dir, ""); asked != "opus" || from != "agent" {
+		t.Fatalf("the first prompt: %q from %q", asked, from)
+	}
+	// a prompt of another session directory does not get it, and the first accepted prompt uses it up
+	if asked, _ := e.s.promptModel(dir+"-other", ""); asked != "" {
+		t.Fatalf("another directory: %q", asked)
+	}
+	e.s.keepPromptModel(context.Background(), dir, "", &execution.Execution{}, nil, false)
+	if asked, _ := e.s.promptModel(dir, ""); asked != "" {
+		t.Fatalf("after the first accepted prompt: %q", asked)
+	}
+	// kept: the answer says so and holds nothing once
+	rec.refuse = false
+	out = e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", Model: "sonnet", IdempotencyKey: "key-cc-model12"})
+	if out.Model != "sonnet" || out.ModelNote != "" || e.s.pendingModel(f.calls[1].Dir) != "" {
+		t.Fatalf("a kept model: %q note %q", out.Model, out.ModelNote)
 	}
 }

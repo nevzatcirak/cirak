@@ -214,3 +214,25 @@ func TestTheBridgeKeepsTheAskedAndTheRanModelOfAnAgentInItsRecord(t *testing.T) 
 		t.Fatalf("after the archive went: %q %q", f.AgentModel(dir), f.RanModel(dir))
 	}
 }
+
+// FIX-3083: the real record says whether it kept the model: only an agent of a layout 2 workspace has a record to keep it in.
+func TestKeepAgentModelSaysWhetherTheRecordKeptIt(t *testing.T) {
+	st := k8sSeedStore(t)
+	state := t.TempDir()
+	f := firstRequests{store: st, state: state}
+	ctx := context.Background()
+	if !f.KeepAgentModel(ctx, filepath.Join(state, k8sWS, "work", "popper"), "opus") {
+		t.Error("a layout 2 agent's model was not kept")
+	}
+	for name, dir := range map[string]string{"root form": "/srv/projects/p/w1", "layout 1": filepath.Join(state, k8sWS, "work"), "unknown workspace": filepath.Join(state, "ffffffffffff", "work", "popper")} {
+		if f.KeepAgentModel(ctx, dir, "opus") {
+			t.Errorf("%s: said kept, and nothing was", name)
+		}
+	}
+	if (firstRequests{state: state}).KeepAgentModel(ctx, filepath.Join(state, k8sWS, "work", "popper"), "opus") {
+		t.Error("no store: said kept")
+	}
+	if f.KeepAgentModel(ctx, filepath.Join(state, k8sWS, "work", "popper"), "not a model\nid") {
+		t.Error("a refused write: said kept")
+	}
+}

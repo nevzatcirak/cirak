@@ -95,6 +95,7 @@ func claudeConfig(env func(string) string, allowedRoots, allowedSessions []strin
 	}
 	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
 	cfg.Runner.LoginEnds = bridgeLogins // LOGIN-ENDED (#2951)
+	cfg.Runner.Steps = bridgeSteps      // LIVE-1 (#3001)
 	return cfg, nil
 }
 
@@ -254,6 +255,7 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 	}
 	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
 	cfg.Runner.LoginEnds = bridgeLogins // LOGIN-ENDED (#2951)
+	cfg.Runner.Steps = bridgeSteps      // LIVE-1 (#3001)
 	if err := setWorkLimits(&cfg.Runner, env, turns, runMax); err != nil {
 		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
 	}

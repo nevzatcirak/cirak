@@ -57,7 +57,7 @@ type Denial struct {
 // A list that is absent or not a list is reported as unknown, never as empty.
 type InitInfo struct {
 	SessionID, CWD, PermissionMode, APIKeySource, Version string
-	// Model is the model the CLI says it runs (system/init "model"), kept only in the shape of a model id; "" when absent or odd (MODEL-PER-AGENT-2).
+	// Model is the model id the run's own init event names (LIVE-1, #3001): bounded ASCII, "" when the event has none. It is the model the run uses, never the one configured.
 	Model                         string
 	MCPServers, Plugins           int
 	MCPServersKnown, PluginsKnown bool
@@ -262,7 +262,7 @@ func DecodeLine(b []byte) Event {
 	switch {
 	case e.Type == "system" && e.Subtype == "init":
 		i := &InitInfo{SessionID: e.SessionID, CWD: rawString(m, "cwd"), PermissionMode: rawString(m, "permissionMode"),
-			APIKeySource: rawString(m, "apiKeySource"), Version: rawString(m, "claude_code_version"), Model: RanModel(rawString(m, "model"))}
+			APIKeySource: rawString(m, "apiKeySource"), Version: rawString(m, "claude_code_version"), Model: boundedASCII(rawString(m, "model"), 64)}
 		i.MCPServers, i.MCPServersKnown = rawCount(m, "mcp_servers")
 		i.Plugins, i.PluginsKnown = rawCount(m, "plugins")
 		i.PluginNames, i.PluginNamesKnown = rawNames(m, "plugins")

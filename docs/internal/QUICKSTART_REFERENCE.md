@@ -470,7 +470,7 @@ lets you type `models` to allow all detected models or a list.
 the Bridge writes it into the workspace's record (`agent_models`, beside the first requests of #2884) once the request is accepted, never from anything an agent says; a refused model, a replay and a refused prompt
 write nothing. A later `send_prompt` without `model` runs with the agent's (its `model_from` says `agent`; a model named in the prompt says `prompt`; neither: absent); a kept model the list no longer allows is
 ignored and the prompt runs with the default. What really ran is the stream's own word: `model` of `system/init` and of the main conversation's assistant messages (a subagent's is not the run's), kept as `ran_models`
-in the record. `get_execution_status`/`get_execution_result` show `model` (ASKED) beside `model_ran` and `model_ran_short` ("Opus 5.6", made by a rule from the id, never a list of today's models); `get_session` and
+in the record (the last run that named one). `get_execution_status`/`get_execution_result` show `model` (ASKED) beside `model_ran` and `model_ran_short` ("Opus 5.6", made by a rule from the id, never a list of today's models); `get_session` and
 `list_catalog` show `model`, `model_ran`, `model_ran_short` per session and per agent. Unknown is absent: the asked model is never shown as the one that ran. OpenCode executions keep `model` as asked and have no
 `model_ran` (the adapter does not read one yet).
 
