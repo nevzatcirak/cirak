@@ -216,3 +216,22 @@ func TestARunningSessionMakesTheWorkspaceWorkingAndAnAgentLinksToItsPage(t *test
 		t.Error("a workspace with no work is not Ready")
 	}
 }
+
+// LIVE-EYES-31 item 3 (#3040): "Decide first" sends the person to a workspace: from there is a way back to the removal of the project, and only from there.
+func TestAWorkspaceOpenedFromTheRemovalOfItsProjectHasAWayBack(t *testing.T) {
+	o := Options{Workspaces: &fakeWorkspaces{model: WorkspacesModel{Rows: wlRows()}}, Projects: fakeProjectPages{m: wlPages()}, Label: "box"}
+	get := func(target string) string {
+		rec := httptest.NewRecorder()
+		NewHandlerOptions(NullSource{}, nil, o).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec.Body.String()
+	}
+	if b := get("/workspaces/" + wlA + "?from=remove"); !strings.Contains(b, `<a href="/projects/portfolio/remove">Back to removing portfolio</a>`) {
+		t.Error("the way back is missing")
+	}
+	if b := get("/workspaces/" + wlA); strings.Contains(b, "Back to removing") {
+		t.Error("a workspace opened any other way shows a way back to a removal")
+	}
+	if b := get("/workspaces/" + wlA + "?from=%3Cscript%3E"); strings.Contains(b, "Back to removing") || strings.Contains(b, "<script>") {
+		t.Error("only from=remove opens the way back")
+	}
+}

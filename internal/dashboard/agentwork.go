@@ -48,6 +48,100 @@ type agentWork struct {
 	First       string // AGENT-PAGE: the first words Chat sent in the session (the oldest run's prompt that is not the bootstrap), cleaned and cut like the answer; "" when not read
 	Calls       int    // AGENT-PAGE: the calls the steps sum ("What it did, 14 steps")
 	Asked       string // CONSOLE-FIT-6: the person's own words that started the newest run (never the fixed bootstrap prompt), cleaned and cut like the answer; "" when not read
+	// AGENT-WIDE (task #2844, D234): when First was sent (the start of its run, zero when not known); one row for each run of the job, newest first (the create bootstrap is not one); how long the
+	// runs worked (0 when not known: a run without an end, or a history read in part); the session's spend so far (RUN-COST, 0 when none was reported).
+	FirstAt  time.Time
+	Runs     []agentRun
+	WorkedMS int64
+	CostUSD  float64
+}
+
+// agentRun is one row of "What it did" (AGENT-WIDE item 3): when the run began, how long it took, how many files it changed, and one plain line: the first sentence of its closing answer, or
+// without one what is known of it. The line is the agent's own text: cleaned, redacted and cut like the answer, and escaped by the template; no link is made of it.
+type agentRun struct {
+	When, WhenISO string // the start in UTC (the page's script writes it in the reader's zone); "" when not known
+	Line          string // the first sentence of the closing answer
+	Known         string // what is known of a run without a closing answer: it works now, it was stopped, it failed, it said nothing, or its end is not recorded (never guessed)
+	Size          string // "2 files, 9 min": the files it changed and how long it took, each only when known
+}
+
+const (
+	agentMaxRuns      = 20  // the rows of "What it did"; older runs are not shown
+	agentRunLineRunes = 160 // the cut of a row's line
+)
+
+// agentRunOf is the row of one run. newest is the last run of the history: only that one can still be working.
+func (d *dash) agentRunOf(l i18n.Lang, r TranscriptRun, newest bool, now time.Time) (agentRun, int64) {
+	var a agentRun
+	if !r.Started.IsZero() {
+		a.When, a.WhenISO = r.Started.UTC().Format("2006-01-02 15:04 UTC"), r.Started.UTC().Format(time.RFC3339)
+	}
+	open := newest && r.Ended.IsZero() && r.State == ""
+	var took string
+	var ms int64
+	switch {
+	case open:
+		took = runWords(l, r.Started, now)
+		if !r.Started.IsZero() && now.After(r.Started) {
+			ms = now.Sub(r.Started).Milliseconds()
+		}
+	case !r.Started.IsZero() && !r.Ended.IsZero() && !r.Ended.Before(r.Started):
+		ms = r.Ended.Sub(r.Started).Milliseconds()
+		took = durWords(l, ms)
+	default:
+		ms = -1 // an end that is not recorded: how long it worked is not known
+	}
+	files := map[string]bool{}
+	for _, it := range r.Items {
+		if it.Kind == ItemTool && (it.Tool == "Edit" || it.Tool == "Write") && it.Path != "" {
+			files[it.Path] = true
+		}
+	}
+	var size []string
+	if n := len(files); n > 0 {
+		size = append(size, l.N("count.file", n))
+	}
+	if took != "" {
+		size = append(size, took)
+	}
+	a.Size = strings.Join(size, ", ")
+	if !open {
+		for i := len(r.Items) - 1; i >= 0; i-- {
+			if it := r.Items[i]; it.Kind == ItemProse && strings.TrimSpace(it.Text) != "" {
+				a.Line = runLine(d.agentAnswer(it.Text), agentRunLineRunes)
+				break
+			}
+		}
+	}
+	if a.Line == "" {
+		switch {
+		case open:
+			a.Known = l.T("agent.working")
+		case r.State == "":
+			a.Known = l.T("agent.run.noend")
+		default:
+			switch normExecutionState(r.State) {
+			case "completed":
+				a.Known = l.T("agent.run.quiet")
+			case "interrupted":
+				a.Known = l.T("agent.run.stopped")
+			case "failed":
+				a.Known = l.T("agent.run.failed")
+			default:
+				a.Known = l.T("agent.run.noend")
+			}
+		}
+	}
+	return a, ms
+}
+
+// runLine is the first sentence of s (Home's rule: a full stop that ends no abbreviation), cut at n runes.
+func runLine(s string, n int) string {
+	r := []rune(firstSentence(s))
+	if len(r) > n {
+		return strings.TrimRight(string(r[:n]), " ") + "…"
+	}
+	return string(r)
 }
 
 // agentSessionOf finds, in the Source's listing, the newest Claude session whose directory is the agent's work directory in the workspace wsID. ok is false when there is none.
@@ -179,9 +273,33 @@ func (d *dash) agentWorkFrom(l i18n.Lang, m TranscriptModel, dir string) *agentW
 	}
 	for _, r := range m.Runs {
 		if !r.Bootstrap && strings.TrimSpace(r.Prompt) != "" {
-			w.First = d.agentAnswer(r.Prompt)
+			w.First, w.FirstAt = d.agentAnswer(r.Prompt), r.Started
 			break
 		}
+	}
+	now, known := time.Now(), !m.Partial
+	if d.now != nil {
+		now = d.now()
+	}
+	for i := len(m.Runs) - 1; i >= 0; i-- { // AGENT-WIDE item 3: newest first
+		if m.Runs[i].Bootstrap {
+			continue
+		}
+		row, ms := d.agentRunOf(l, m.Runs[i], i == len(m.Runs)-1, now)
+		if ms < 0 {
+			known = false
+		} else {
+			w.WorkedMS += ms
+		}
+		if len(w.Runs) < agentMaxRuns {
+			w.Runs = append(w.Runs, row)
+		}
+	}
+	if !known {
+		w.WorkedMS = 0
+	}
+	if m.SessionCostUSD > 0 && m.SessionCostUSD < 1e6 {
+		w.CostUSD = m.SessionCostUSD
 	}
 	w.Steps, w.Calls = d.agentSteps(l, run.Items)
 	if w.Open && len(run.Items) > 0 {

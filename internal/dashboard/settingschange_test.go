@@ -246,3 +246,36 @@ func TestATextValueLongerThanTheFieldIsOfferedNoChange(t *testing.T) {
 		t.Error("/settings counts the value it offers no Change for")
 	}
 }
+
+// LIVE-EYES-31 item 5 (#3040): with fifteen rows the list was a wall of "Can be changed here. Comes from: Cirak's default." and keys. The value stands beside the name; where it comes from and the key move under "Change"
+// (a row with no Change keeps its line: it says why there is none); "Not set" says what then applies where the program knows it.
+func TestWhereAValueComesFromAndItsKeyStandUnderChangeAndNotSetSaysWhatApplies(t *testing.T) {
+	rows := []SettingsRow{
+		{Key: "liveness.no_progress_s", Value: "120", Source: "default", State: "changeable", Kind: "int", Field: "120"},
+		{Key: "server.read_only", Value: "", Source: "default", State: "changeable", Kind: "bool", Default: "0"},
+		{Key: "liveness.tool_long_s", Value: "", Source: "default", State: "changeable", Kind: "int", Default: "600"},
+		{Key: "x.y", Value: "", Source: "default", State: "changeable", Kind: "text"},
+		{Key: "doctor.acknowledge", Value: "x", Source: "config file", State: "locked_by_operator"},
+	}
+	b := skPage(t, Options{SettingsList: fakeSettingsList{rows}, SettingsChangeOn: changeOn}, "")
+	li := func(id string) string { return between(t, b, `<li id="`+id+`">`, "</li>") }
+	one := li("sk0")
+	sum := strings.Index(one, "<summary")
+	for _, w := range []string{"Can be changed here. Comes from: Cirak&#39;s default.", "<code>liveness.no_progress_s</code>"} {
+		if i := strings.Index(one, w); i < 0 || i < sum {
+			t.Errorf("%q must stand under Change (at %d, the summary at %d): %s", w, i, sum, one)
+		}
+	}
+	if strings.Contains(one[:sum], "snote") || !strings.Contains(one, `<span class="sval">120</span>`) {
+		t.Errorf("the value stays beside the name and no line stands between the row and Change: %s", one)
+	}
+	if !strings.Contains(li("sk1"), `<span class="sval">Not set (Off, built in)</span>`) || !strings.Contains(li("sk2"), `<span class="sval">Not set (600, built in)</span>`) {
+		t.Errorf("Not set must say what applies: %s %s", li("sk1"), li("sk2"))
+	}
+	if !strings.Contains(li("sk3"), `<span class="sval">Not set</span>`) {
+		t.Errorf("a key with no known default says only Not set: %s", li("sk3"))
+	}
+	if lo := li("sk4"); !strings.Contains(lo, "Locked by the operator. Comes from: the settings file.") || !strings.Contains(lo, "<code>doctor.acknowledge</code>") {
+		t.Errorf("a row with no Change keeps its line: %s", lo)
+	}
+}

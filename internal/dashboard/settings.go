@@ -54,19 +54,23 @@ func (d *dash) healthWord(ctx context.Context, l i18n.Lang) string {
 		word = l.T("health.word.good")
 	}
 	// CONSOLE-LIVE-28 item 6: the version is on the health page only (Settings says how the Bridge is, not which build it is).
-	// START-SPACE (task #2505): the disk that holds the workspaces, said before a person presses Start; only the host check of that name counts, and only its two bad levels.
-	for _, n := range d.notices() {
-		if n.Label != diskNoticeLabel {
-			continue
-		}
-		switch n.Level {
-		case "refuse":
-			word += l.T("health.word.disk.refuse")
-		case "warn":
-			word += l.T("health.word.disk.warn")
+	// LIVE-EYES-31 item 4 (#3040): one truth with Home. Where a host check refuses or warns (the disk that holds the workspaces, START-SPACE #2505, is one), Home says "Server needs a look" and this row says the same,
+	// with the check's own text, which says what to do, first (a refusal before a warning); a harness that is not good is said after it.
+	look := ""
+	for _, level := range []string{"refuse", "warn"} {
+		for _, n := range d.notices() {
+			if look == "" && n.Level == level {
+				look = n.Text
+			}
 		}
 	}
-	return word
+	if look == "" {
+		return word
+	}
+	if word == l.T("health.word.good") {
+		return l.T("health.word.look", look)
+	}
+	return l.T("health.word.look", look) + ". " + word
 }
 
 // diskNoticeLabel is the label of the host check that reads the free space of the disk holding the workspaces (cmd/cirak diskhealth.go).
