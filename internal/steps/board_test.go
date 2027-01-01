@@ -317,29 +317,63 @@ func TestTheNewestTestDecidesWhetherTestsStayFailed(t *testing.T) {
 		t.Fatal("a new run has not passed the tests yet")
 	}
 	b.Add("a", "t2", Test, "", false, at(71))
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("LIVE-NITS (#3100 item 6): a test that runs has not passed yet: the red stays until it ends well")
+	}
+	b.Add("a", "t3", Test, "", false, at(72))
+	b.Pass("a", "t2") // an older test that ended well is not the newest one
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("only the newest test's good end takes the red away")
+	}
+	b.Pass("a", "t3")
 	if s, _ := b.Snapshot("a"); s.TestsFailed {
-		t.Fatal("tests ran again and did not fail: not red")
+		t.Fatal("the newest test ended well: not red")
 	}
 	b.Fail("a", "x") // another tool's failure is not the tests'
-	b.Add("a", "c1", Command, "", false, at(72))
+	b.Add("a", "c1", Command, "", false, at(73))
 	b.Fail("a", "c1")
 	if s, _ := b.Snapshot("a"); s.TestsFailed {
 		t.Fatal("a failed command is not a failed test")
 	}
-	b.Fail("a", "t2")
+	b.Add("a", "t4", Test, "", false, at(74))
+	b.Fail("a", "t4")
+	b.Add("a", "c2", Command, "", false, at(75))
+	b.Pass("a", "c2")
 	if s, _ := b.Snapshot("a"); !s.TestsFailed {
-		t.Fatal("the newest test failed: red")
+		t.Fatal("the newest test failed: red, and a command that ended well does not take it away")
 	}
 	b.Seed("fresh", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Read, At: at(2)}}}})
 	if s, _ := b.Snapshot("fresh"); !s.TestsFailed {
 		t.Fatal("a record whose newest test failed seeds red")
 	}
-	b.Seed("passed", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Test, At: at(2)}}}})
+	b.Seed("passed", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Test, At: at(2)}, passed: true}}})
 	if s, _ := b.Snapshot("passed"); s.TestsFailed {
-		t.Fatal("a record whose newest test passed seeds no red")
+		t.Fatal("a record whose newest test ended well seeds no red")
 	}
-	b.Seed("cmd", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1)}}, {Step: Step{Kind: Command, At: at(2), Failed: true}}}})
+	b.Seed("open", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Test, At: at(2)}}}})
+	if s, _ := b.Snapshot("open"); !s.TestsFailed {
+		t.Fatal("a record whose newest test has no result yet keeps the red")
+	}
+	b.Seed("cmd", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1)}, passed: true}, {Step: Step{Kind: Command, At: at(2), Failed: true}}}})
 	if s, _ := b.Snapshot("cmd"); s.TestsFailed {
 		t.Fatal("a failed command in a record is no failed test")
+	}
+}
+
+// LIVE-NITS (#3100 item 6): a tool result that says no error marks its tool use as ended well, one that says nothing marks nothing.
+func TestTheRecordSaysWhichToolUseEndedWell(t *testing.T) {
+	tl := FromRecs([]Rec{{Kind: "turn_start", At: at(0)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "a", At: at(1)},
+		{Kind: "tool_result", ToolUseID: "a", Outcome: "error", At: at(2)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "b", At: at(3)},
+		{Kind: "tool_result", ToolUseID: "b", Outcome: "no_error", At: at(4)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "c", At: at(5)},
+		{Kind: "tool_result", ToolUseID: "c", At: at(6)}})
+	var got []string
+	for _, s := range tl.Steps[1:] {
+		got = append(got, fmt.Sprintf("%s/%v/%v", s.Kind, s.Failed, s.passed))
+	}
+	if strings.Join(got, " ") != "test/true/false test/false/true test/false/false" {
+		t.Errorf("%v", got)
 	}
 }

@@ -955,7 +955,7 @@ func (r *run) stepBegin() {
 	}
 }
 
-// stepLine notes the steps of one event: a text of the assistant is a thought, a tool use a step of the kind its name and input give, a tool result that failed marks its own step. Only the kind and a
+// stepLine notes the steps of one event: a text of the assistant is a thought, a tool use a step of the kind its name and input give, a tool result that failed (or ended well) marks its own step. Only the kind and a
 // file's base name are kept (steps.Classify). Caller holds mu.
 func (r *run) stepLine(ev claudecode.Event) {
 	if ev.Init != nil {
@@ -980,8 +980,12 @@ func (r *run) stepLine(ev claudecode.Event) {
 		}
 	}
 	for _, tr := range ev.ToolResults {
-		if tr.IsError != nil && *tr.IsError {
+		switch {
+		case tr.IsError == nil: // the result says neither: nothing is known of how it ended
+		case *tr.IsError:
 			b.Fail(k, tr.ToolUseID)
+		default: // LIVE-NITS (#3100 item 6): it ended well, so a newest test that passed takes the red of the tests away
+			b.Pass(k, tr.ToolUseID)
 		}
 	}
 }

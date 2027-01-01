@@ -149,3 +149,44 @@ func mustAppendTail(t *testing.T, s *claudecode.Store, exec string, r claudecode
 		t.Fatal(err)
 	}
 }
+
+// LIVE-NITS (#3100 item 6): the tests station stays red while a later test runs; only that test's result saying no error takes the red away, a result that says nothing does not.
+func TestTheRedOfTheTestsGoesOnlyWhenALaterTestEndsWell(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	board := steps.NewBoard()
+	h.ex.cfg.Steps = board
+	dir, _ := w.wsSession(t, "sub", rootUUID)
+	key := steps.AgentKey(wsID, "sub")
+	x, _, err := h.send(rootUUID, "fix the tests", "key-steps-000003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.sp.child(t, dir)
+	red := func() bool { s, _ := board.Snapshot(key); return s.TestsFailed }
+	result := func(id, isErr string) string {
+		return `{"type":"user","session_id":"` + rootUUID + `","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `"` + isErr + `,"content":"x"}]}}`
+	}
+	use := func(id string) string {
+		return assistantLine(rootUUID, "null", `{"type":"tool_use","id":"`+id+`","name":"Bash","input":{"command":"go test ./..."}}`)
+	}
+	c.emit(initFor(rootUUID, "/work/sub"))
+	c.emit(use("toolu_1"))
+	c.emit(result("toolu_1", `,"is_error":true`))
+	c.emit(use("toolu_2"))
+	c.emit(result("toolu_2", ``)) // no is_error: not known to have ended well
+	c.emit(use("toolu_3"))
+	eventually(t, "three tests on the Board", func() bool { s, _ := board.Snapshot(key); return s.Counts[steps.Test] == 3 })
+	if !red() {
+		t.Fatal("a failed test, then tests that did not say they passed: still red")
+	}
+	c.emit(result("toolu_3", `,"is_error":false`))
+	eventually(t, "the red gone after a test that ended well", func() bool { return !red() })
+	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+	c.finish(Exit{Code: 0})
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Fatalf("final view %+v", y)
+	}
+	if red() {
+		t.Error("the newest test ended well: not red")
+	}
+}
