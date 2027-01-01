@@ -108,3 +108,7 @@ p.label.pj-sub { margin: 6px 0 0; }
 .pj-sub + .ws { margin-top: 24px; }
 /* #3140: the keyboard ring of the transcript filter lies inside its pill, which clips an outside one */
 .tr-seg .tr-filter:focus-visible { outline-offset: -2px; }
+/* the desk's look at the whole (#3145): Home names an agent once, a page's title has air above it on a phone, a bad end can be read on white */
+.home .hq-right { display: none; }
+@media (max-width: 62.4375rem) { main.wrap:not(:has(.home)) { padding-top: 28px; } .home > h1 { margin-top: 8px; } }
+.days-out.days-wait, .days-out.days-bad { color: var(--warn); }
