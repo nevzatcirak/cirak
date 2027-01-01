@@ -69,6 +69,13 @@ install)
   case "$last" in `+f.dir+`/*|`+filepath.Dir(f.data)+`/*) exec /usr/bin/install $out;; esac;;
 cat|cp) case "$*" in *`+f.dir+`/*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # the 0600 file of the Bridge's user, in the test's own directory
 mv|rm) case "$*" in *`+f.dir+`*|*`+filepath.Dir(f.data)+`*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # FIX-3046: the parts are built beside their name and moved; both only in the test's own directories
+-u) img=""; for a in "$@"; do img="$a"; done # TRIAL-FIX-7: what the daemon's user asks its daemon (the rest of a sudo -u is not run)
+  case "$*" in
+  *" info --format "*) cat "`+f.bin+`/state.cpuquota" 2>/dev/null || echo true;;
+  *" image inspect --format "*) cat "`+f.bin+`/state.imageuser" 2>/dev/null || echo 10001;;
+  *" image inspect "*) grep -qxF "$img" "`+f.bin+`/state.have" 2>/dev/null || exit 1;;
+  *" pull "*) [ -f "`+f.bin+`/state.pullfails" ] && { echo "(pull failed on purpose)" >&2; exit 1; }; echo "$img" >> "`+f.bin+`/state.have";;
+  esac;;
 *) [ -x "`+f.bin+`/$1" ] && exec "$@";; # the fakes of the world's commands (useradd, systemctl, ...) change the fake world as the real ones would
 esac
 exit 0
@@ -126,7 +133,7 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;
   esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*|*" run "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
-	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_ENVFILE=" + filepath.Join(f.bin, "environment"), // the host's own /etc/environment is not the test's business (a CI runner has XDG lines in it)
+	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_DELEGATEDIR=" + filepath.Join(f.dir, "delegate.d"), "CIRAK_FIRST_INSTALL_ENVFILE=" + filepath.Join(f.bin, "environment"), // the host's own /etc/environment is not the test's business (a CI runner has XDG lines in it)
 		"CIRAK_FIRST_INSTALL_TOOLROOT=" + os.TempDir(), "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
 	return f
 }

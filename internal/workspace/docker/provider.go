@@ -802,7 +802,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, fail(err)
 	}
 	if !imageUser.MatchString(img.Config.User) {
-		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImageRoot}
 	}
 	cuid, err := p.containerUIDOf(img.Config.User)
 	if err != nil {
@@ -859,7 +859,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		}
 		if !imageUser.MatchString(pi.Config.User) {
 			_, _ = p.put(ctx, rec, workspace.StatusFailed)
-			return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+			return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImageRoot}
 		}
 		pxUser = pi.Config.User
 	}

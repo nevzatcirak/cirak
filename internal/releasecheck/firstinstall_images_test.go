@@ -1,0 +1,213 @@
+package releasecheck
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TRIAL-FIX-7 (#3143): Cirak never pulls an image, and nothing else brought the workspace image and the egress proxy's into the rootless daemon ("the worker image is missing"). The script pulls exactly
+// these two, by digest, as the daemon's own user, and asks the daemon for the user of each with the Bridge's rule.
+
+const (
+	tfWS    = "ghcr.io/example/ws@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	tfProxy = "ghcr.io/example/proxy@sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+)
+
+func (f *fi) sock() string { return "unix:///run/cirak-ws-sock/docker.sock" }
+
+func TestTheScriptPullsTheTwoImagesIntoTheDaemonsUserAndSaysSoInThePlan(t *testing.T) {
+	f := newFI(t)
+	code, out := f.run("y\n", args()...)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "pull, as cirakws into its daemon, exactly these two images by their digests: the workspace image "+tfWS) || !strings.Contains(out, "the egress proxy's ") {
+		t.Errorf("the plan does not name the two images:\n%s", out)
+	}
+	calls := f.calls()
+	for _, img := range []string{tfWS, tfProxy} {
+		want := "docker -H " + f.sock() + " pull -q " + img
+		if !strings.Contains(calls, want) {
+			t.Errorf("the calls lack %q:\n%s", want, calls)
+		}
+	}
+	// as the daemon's own user, from a clean environment, and before the stack is started
+	if strings.Contains(calls, "\nsudo docker ") || strings.Index(calls, "pull -q") > strings.Index(calls, " up -d") {
+		t.Errorf("a pull not as the daemon's user, or after the start:\n%s", calls)
+	}
+	for _, l := range strings.Split(calls, "\n") {
+		if strings.Contains(l, " pull ") && !strings.HasPrefix(l, "sudo -u cirakws env -i ") {
+			t.Errorf("a pull that is not the daemon user's with a clean environment: %s", l)
+		}
+	}
+}
+
+func TestAnImageThatIsInTheDaemonAlreadyIsNotPulledAgain(t *testing.T) {
+	f := newFI(t)
+	f.state("have", tfWS+"\n"+tfProxy+"\n")
+	code, out := f.run("y\n", args()...)
+	if code != 0 || strings.Contains(f.calls(), " pull ") || !strings.Contains(out, "is in cirakws's daemon already") {
+		t.Errorf("exit %d, calls:\n%s\n%s", code, f.calls(), out)
+	}
+}
+
+func TestAnImageThatWouldRunAsRootIsSaidInAPlainSentenceAndNothingIsStarted(t *testing.T) {
+	for name, user := range map[string]string{"empty": "\n", "root": "root\n", "zero": "0\n", "a name": "ws\n", "zero and a group": "0:1000\n", "a payload": "1000;x\n"} {
+		f := newFI(t)
+		f.state("imageuser", user)
+		code, out := f.run("y\n", args()...)
+		if code == 0 || !strings.Contains(out, "is in cirakws's daemon but would run as") || !strings.Contains(out, "a number that is not 0") || strings.Contains(f.calls(), " up -d") {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+	}
+	f := newFI(t)
+	f.state("imageuser", "10001:10001\n")
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Errorf("a numeric user and group was refused: %d\n%s", code, out)
+	}
+}
+
+func TestAPullThatFailsStopsAtThatStepAndSaysHowToPullByHand(t *testing.T) {
+	f := newFI(t)
+	f.state("pullfails", "x")
+	code, out := f.run("y\n", args()...)
+	if code == 0 || !strings.Contains(out, "the pull of "+tfWS+" into cirakws's daemon failed") || !strings.Contains(out, "sudo -u cirakws docker -H "+f.sock()+" pull "+tfWS) || !strings.Contains(out, "STOPPED at the step: the two images in cirakws's daemon") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if strings.Contains(f.calls(), " up -d") {
+		t.Error("the stack was started after a failed pull")
+	}
+}
+
+func TestAnUpgradeLooksAtTheWorkspacesImagesAgainAndPullsTheOnesThatAreGone(t *testing.T) {
+	f := firstInstalled(t)
+	// the daemon was pruned: nothing is in it
+	_ = os.Remove(filepath.Join(f.bin, "state.have"))
+	f.state("imageversion", "cirak v0.9.1\n")
+	code, out := f.run("y\n", "upgrade", "--image", newImage)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "look, as cirakws, whether the images the workspaces are made from") {
+		t.Errorf("the upgrade's plan does not say it:\n%s", out)
+	}
+	calls := f.calls()
+	for _, img := range []string{tfWS, tfProxy} {
+		if !strings.Contains(calls, "pull -q "+img) {
+			t.Errorf("the upgrade did not pull %s:\n%s", img, calls)
+		}
+	}
+	if strings.Contains(calls, "pull -q "+newImage) {
+		t.Error("the new Bridge image was pulled into the workspaces' daemon")
+	}
+}
+
+func TestUndoSaysThatTheImagesStayAndTakesTheCopyOfClaudeCodeWithTheParts(t *testing.T) {
+	f := newFI(t)
+	bin := f.withClaude(t)
+	if code, out := f.run("y\n", args("--claude-binary", bin, "--claude-version", "2.1.4")...); code != 0 {
+		t.Fatalf("install: %d\n%s", code, out)
+	}
+	_ = os.Remove(f.log)
+	code, out := f.run("y\n", "undo")
+	if code != 0 || !strings.Contains(out, "The images this script pulled into cirakws's daemon") || !strings.Contains(out, "docker image rm") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(f.calls(), "/bin/cirak-ws-agent "+f.apps()+"/bin/claude") {
+		t.Errorf("undo leaves the person's copy in the parts directory:\n%s", f.calls())
+	}
+}
+
+// the rootless daemon refuses a container made with a CPU limit unless the cpu controller is delegated to its user's manager ("NanoCPUs can not be set"): the script writes the drop-in (host-wide,
+// said in the plan, recorded with its sum, removed by undo only while it is still what was written) and stops with a plain sentence when the daemon still cannot limit CPU
+func (f *fi) dropIn() string {
+	return filepath.Join(f.dir, "delegate.d", "cirak-first-install-delegate.conf")
+}
+
+func TestTheScriptDelegatesTheCgroupControllersAndUndoTakesThatFileBackOnlyWhileItIsTheirs(t *testing.T) {
+	f := newFI(t)
+	code, out := f.run("y\n", args()...)
+	if code != 0 || !strings.Contains(out, "It is HOST-WIDE") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if got := read2(t, f.dropIn()); got != "[Service]\nDelegate=cpu cpuset io memory pids\n" {
+		t.Errorf("the drop-in is %q", got)
+	}
+	calls := f.calls()
+	if !strings.Contains(calls, "systemctl daemon-reload") {
+		t.Errorf("the drop-in was not loaded:\n%s", calls)
+	}
+	if !strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "delegate "+f.dropIn()+" ") {
+		t.Errorf("the record lacks the drop-in with its sum")
+	}
+	// the delegation comes before the daemon's user's manager is started, and the daemon's CPU is asked after it runs
+	if strings.Index(calls, "daemon-reload") > strings.Index(calls, "loginctl enable-linger") || strings.Index(calls, "docker -H "+f.sock()+" info") < strings.Index(calls, "loginctl enable-linger") {
+		t.Errorf("the order of the delegation, the manager and the question:\n%s", calls)
+	}
+	if code, out := f.run("y\n", "undo"); code != 0 {
+		t.Fatalf("undo: %d\n%s", code, out)
+	}
+	if _, err := os.Stat(f.dropIn()); err == nil {
+		t.Error("undo left the drop-in it wrote")
+	}
+}
+
+func TestUndoLeavesADropInThatIsNotWhatTheScriptWrote(t *testing.T) {
+	f := newFI(t)
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if err := os.WriteFile(f.dropIn(), []byte("[Service]\nDelegate=memory pids\n# the person's own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.run("y\n", "undo")
+	if code != 0 || !strings.Contains(out, "left "+f.dropIn()+": it is not what this script wrote") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(f.dropIn()); err != nil {
+		t.Error("undo removed a drop-in that is the person's now")
+	}
+}
+
+func TestADaemonThatCannotLimitCPUStopsTheScriptWithAPlainSentenceBeforeAnyImageIsPulled(t *testing.T) {
+	f := newFI(t)
+	f.state("cpuquota", "false\n")
+	code, out := f.run("y\n", args()...)
+	if code == 0 || !strings.Contains(out, "cannot limit CPU") || !strings.Contains(out, "systemctl restart user@") || strings.Contains(f.calls(), " pull ") || strings.Contains(f.calls(), " up -d") {
+		t.Errorf("exit %d, calls:\n%s\n%s", code, f.calls(), out)
+	}
+}
+
+func TestADropInThatIsThereAlreadyIsNotWrittenAgainAndNotRecorded(t *testing.T) {
+	f := newFI(t)
+	if err := os.MkdirAll(filepath.Dir(f.dropIn()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.dropIn(), []byte("[Service]\nDelegate=cpu cpuset io memory pids\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.run("y\n", args()...)
+	if code != 0 || strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "delegate ") || !strings.Contains(out, "the cgroup delegation: already there") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// the desk's run of #3109 had stages 8 and 9 not ok and the verdict did not say why: a stage that is stopped by a command (set -e) with no line of its own writes one, with the command; the verdict
+// names a stage that wrote nothing
+func TestEveryStageOfTheTrialWritesItsOwnLineWhenACommandStopsIt(t *testing.T) {
+	src := read(t, trialText)
+	for _, st := range []string{"4 sign-in", "5 project", "6 workspace", "7 console", "8 upgrade", "9 undo"} {
+		n, name, _ := strings.Cut(st, " ")
+		if !strings.Contains(src, n+" "+name+": BLOCKED: a command stopped the stage") {
+			t.Errorf("stage %s has no line of its own for a command that stops it", st)
+		}
+	}
+	if strings.Count(src, "trap 'last=\"$BASH_COMMAND (line $LINENO)\"' ERR") != 6 || strings.Count(src, "set -eEu") != 6 {
+		t.Error("the six stages do not all keep the command that stopped them")
+	}
+	if !strings.Contains(src, `echo "stage $n wrote no line" >&2`) {
+		t.Error("the verdict does not name a stage that wrote no line")
+	}
+}

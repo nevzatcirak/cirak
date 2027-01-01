@@ -193,7 +193,10 @@ jobs:
           echo "3 install: ok" >> "$TRIAL/stages"
       - name: Stage 4, the first sign-in
         run: |
-          set -eu
+          set -eEu
+          # TRIAL-FIX-7 (#3143): a command that stops this stage with no line of its own (set -e) is written down as this stage's BLOCKED line, with the command, so the verdict never has to guess why a stage is not ok
+          trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+          trap 'rc=$?; trap - EXIT ERR; if [ "$rc" != 0 ] && ! grep -q "^4 " "$TRIAL/stages"; then echo "4 sign-in: BLOCKED: a command stopped the stage (status $rc): $(printf %s "${last:-}" | head -c 300)" | tee -a "$TRIAL/stages" >&2; fi; exit 0' EXIT
           grep -q '^3 install: ok' "$TRIAL/stages" || { echo "4 sign-in: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
@@ -222,7 +225,10 @@ jobs:
         env:
           PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
-          set -eu
+          set -eEu
+          # TRIAL-FIX-7 (#3143): a command that stops this stage with no line of its own (set -e) is written down as this stage's BLOCKED line, with the command, so the verdict never has to guess why a stage is not ok
+          trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+          trap 'rc=$?; trap - EXIT ERR; if [ "$rc" != 0 ] && ! grep -q "^5 " "$TRIAL/stages"; then echo "5 project: BLOCKED: a command stopped the stage (status $rc): $(printf %s "${last:-}" | head -c 300)" | tee -a "$TRIAL/stages" >&2; fi; exit 0' EXIT
           grep -q '^3 install: ok' "$TRIAL/stages" || { echo "5 project: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
@@ -252,7 +258,10 @@ jobs:
           if [ "$state" = cloned ]; then echo "5 project: ok" >> "$TRIAL/stages"; else echo "5 project: BLOCKED: the project is not cloned: $(head -c 300 "$TRIAL/onboard.json" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 6, a workspace that starts
         run: |
-          set -eu
+          set -eEu
+          # TRIAL-FIX-7 (#3143): a command that stops this stage with no line of its own (set -e) is written down as this stage's BLOCKED line, with the command, so the verdict never has to guess why a stage is not ok
+          trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+          trap 'rc=$?; trap - EXIT ERR; if [ "$rc" != 0 ] && ! grep -q "^6 " "$TRIAL/stages"; then echo "6 workspace: BLOCKED: a command stopped the stage (status $rc): $(printf %s "${last:-}" | head -c 300)" | tee -a "$TRIAL/stages" >&2; fi; exit 0' EXIT
           cd "$TRIAL/way"
           if ! grep -q '^5 project: ok' "$TRIAL/stages"; then echo "6 workspace: BLOCKED: it needs a project (stage 5)" | tee -a "$TRIAL/stages" >&2; exit 0; fi
           pin="$(openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
@@ -268,7 +277,10 @@ jobs:
           if [ -n "$ok" ]; then echo "6 workspace: ok" >> "$TRIAL/stages"; else echo "6 workspace: BLOCKED: no workspace container on the rootless daemon: $(head -c 300 "$TRIAL/create.out" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 7, the console stops and starts the workspace (DOCKER-7)
         run: |
-          set -eu
+          set -eEu
+          # TRIAL-FIX-7 (#3143): a command that stops this stage with no line of its own (set -e) is written down as this stage's BLOCKED line, with the command, so the verdict never has to guess why a stage is not ok
+          trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+          trap 'rc=$?; trap - EXIT ERR; if [ "$rc" != 0 ] && ! grep -q "^7 " "$TRIAL/stages"; then echo "7 console: BLOCKED: a command stopped the stage (status $rc): $(printf %s "${last:-}" | head -c 300)" | tee -a "$TRIAL/stages" >&2; fi; exit 0' EXIT
           cd "$TRIAL/way"
           if ! grep -q '^6 workspace: ok' "$TRIAL/stages"; then echo "7 console: BLOCKED: it needs a workspace (stage 6)" | tee -a "$TRIAL/stages" >&2; exit 0; fi
           ws="sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock"
@@ -289,7 +301,10 @@ jobs:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
           PARTS_RELEASE: ${{ inputs.parts_tag }}
         run: |
-          set -eu
+          set -eEu
+          # TRIAL-FIX-7 (#3143): a command that stops this stage with no line of its own (set -e) is written down as this stage's BLOCKED line, with the command, so the verdict never has to guess why a stage is not ok
+          trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+          trap 'rc=$?; trap - EXIT ERR; if [ "$rc" != 0 ] && ! grep -q "^8 " "$TRIAL/stages"; then echo "8 upgrade: BLOCKED: a command stopped the stage (status $rc): $(printf %s "${last:-}" | head -c 300)" | tee -a "$TRIAL/stages" >&2; fi; exit 0' EXIT
           grep -q '^3 install: ok' "$TRIAL/stages" || { echo "8 upgrade: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
@@ -328,7 +343,10 @@ jobs:
           echo "8 upgrade: ok" >> "$TRIAL/stages"
       - name: Stage 9, the script's undo removes what it made and only that
         run: |
-          set -eu
+          set -eEu
+          # TRIAL-FIX-7 (#3143): a command that stops this stage with no line of its own (set -e) is written down as this stage's BLOCKED line, with the command, so the verdict never has to guess why a stage is not ok
+          trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+          trap 'rc=$?; trap - EXIT ERR; if [ "$rc" != 0 ] && ! grep -q "^9 " "$TRIAL/stages"; then echo "9 undo: BLOCKED: a command stopped the stage (status $rc): $(printf %s "${last:-}" | head -c 300)" | tee -a "$TRIAL/stages" >&2; fi; exit 0' EXIT
           grep -q '^3 install: ok' "$TRIAL/stages" || { echo "9 undo: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           docker compose -f compose.filtered.yaml -f compose.workspaces.yaml down -v
@@ -345,6 +363,8 @@ jobs:
           # TRIAL-FIX-2 (#3073): the stages, as they were written, are printed here; a red verdict is told with the numbers it looked at
           echo "== the stages file =="
           cat "$TRIAL/stages"
+          # a stage that wrote no line at all is named (a step that never ran, or was cut by the runner), so that "not every stage ran" says which
+          for n in 1 2 3 4 5 6 7 8 9; do grep -q "^$n " "$TRIAL/stages" || echo "stage $n wrote no line" >&2; done
           echo "== stages that are ok: $(grep -c ': ok' "$TRIAL/stages") of 9; blocked: $(grep -c 'BLOCKED' "$TRIAL/stages"); commands by hand: $n to install, $u to upgrade =="
           {
             echo "### First install trial"

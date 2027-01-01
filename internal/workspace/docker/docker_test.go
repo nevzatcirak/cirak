@@ -591,7 +591,7 @@ func TestCreateRefusesADaemonThatIsNotRootlessAndAnImageThatCannotRun(t *testing
 		x := newRig(t, nil)
 		x.d.ImageUser = u
 		_, err := x.p.Create(ctx, spec)
-		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImage)
+		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImageRoot)
 		if x.d.Count("POST", "/containers/create") != 0 {
 			t.Errorf("user %q: a container was created", u)
 		}

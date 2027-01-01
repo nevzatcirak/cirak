@@ -121,7 +121,8 @@ const workOldSentence = "This workspace's container was made by another release 
 // A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.
 var workspaceReasonSentences = map[string]string{
 	"workspace_cache_full":            "The workspace's download cache is full. Stop the workspace, then clear its downloads: the Clear downloads button on its page, or `cirak workspace cache clear <id>` as the service user (nothing else is removed; the next run downloads again).",
-	"workspace_image":                 "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md.",
+	"workspace_image":                 "The worker image, or the egress proxy image, is not in the container daemon, and Cirak never pulls one. The operator pulls it as the daemon's user, by the digest the configuration names (the first-install script does it), or builds it once: deploy/cirak-worker/README.md.",
+	"workspace_image_root":            "The worker image, or the egress proxy image, is in the container daemon, but it would run as root or as no numeric user, so nothing was started. The operator builds it with a numeric non-root USER: deploy/cirak-worker/README.md.",
 	"apps_volume":                     "The volume with Cirak's parts is missing or is not the pinned one. The operator runs cirak workspace apps build and pins it once.",
 	"daemon_socket":                   "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",
 	"daemon_not_rootless":             "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",

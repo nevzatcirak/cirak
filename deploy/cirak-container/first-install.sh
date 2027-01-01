@@ -101,6 +101,9 @@ finish() { # finish <exit status>
 }
 say() { printf '%s\n' "$*"; }
 RECORD="$DIR/.first-install-made"
+# TRIAL-FIX-4 (#3106): the daemon's user starts from NOTHING of the caller's: a sudo that keeps the environment would hand on XDG_CONFIG_HOME, HOME or DOCKER_CONFIG and the daemon's files would go to the caller's
+# home (seen: `mkdir: cannot create directory '/home/runner'`). So it is `env -i` with the user's own values, from `/`.
+as_user() { (cd / && sudo -u "$DUSER" env -i "HOME=$DHOME" "USER=$DUSER" "LOGNAME=$DUSER" "SHELL=/bin/bash" "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"); }
 
 # FIX-DOCKER6 (R-DOCKER6-D P2-1): EVERY value is checked as a whole, with bash's own regular expression (`[[ =~ ]]`: `^` and `$` are the ends of the whole value, and no class holds a newline), before it is
 # used anywhere; no value is ever pasted into a program text (.env is made by awk from the environment). A path is absolute, clean and made of letters, digits and `._-/`.
@@ -155,6 +158,14 @@ APTKEY="$APTDIR/keyrings/docker.asc"
 APTSRC="$APTDIR/sources.list.d/docker.sources"
 SOCKDIR=/run/cirak-ws-sock
 TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
+# TRIAL-FIX-7 (#3143): a rootless daemon can limit a container's CPU, memory and processes only where the cgroup controllers are delegated to the users' service managers; without it the daemon REFUSES a container
+# made with a CPU limit ("NanoCPUs can not be set ..."), and every workspace has one. Docker's rootless guide asks for this drop-in; it is host-wide (every user's manager), which the plan says.
+DELEGATE_DIR=/etc/systemd/system/user@.service.d
+DELEGATE=$DELEGATE_DIR/cirak-first-install-delegate.conf
+if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then DELEGATE_DIR="${CIRAK_FIRST_INSTALL_DELEGATEDIR:-$DELEGATE_DIR}"; DELEGATE=$DELEGATE_DIR/cirak-first-install-delegate.conf; fi # a test's own directory
+DELEGATE_TEXT='[Service]
+Delegate=cpu cpuset io memory pids
+'
 PROFILE=/etc/apparmor.d/usr.bin.rootlesskit
 
 [ "$(id -u)" != 0 ] || die "do not run this as root: it uses sudo for the steps that need it, and the files it writes for you stay yours"
@@ -207,6 +218,21 @@ image_tag() { # image_tag: the release tag the image says it is (TAG), or the sc
 	read -r _ TAG _ < "$tmp/version.out" || true
 	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Name the release (--parts-release v...) or build them yourself (cirak workspace apps build --without-claude --out DIR ...) and run this again"
 }
+# TRIAL-FIX-7 (#3143): Cirak never pulls an image (by design), and nothing else brought the workspace image and the egress proxy's into the rootless daemon: the provider then said "the worker image is
+# missing". So this script does it, as the daemon's own user, for exactly the two images it was given (each by its digest), and then asks the daemon for the user of each with the rule the Bridge
+# has (a numeric non-root user: `^[1-9][0-9]*(:[1-9][0-9]*)?$`), so that a person is told here, in a plain sentence, what the Bridge would refuse later with one word. What is in the daemon already is not pulled again.
+pull_images() { # pull_images <image>...
+	local img u dk="unix://$SOCKDIR/docker.sock"
+	for img in "$@"; do
+		if as_user docker -H "$dk" image inspect "$img" > /dev/null 2>&1; then
+			say "The image $img is in $DUSER's daemon already: it is not pulled again."
+		else
+			as_user docker -H "$dk" pull -q "$img" > /dev/null || die "the pull of $img into $DUSER's daemon failed: is the registry reachable from the daemon (a registry that is plain http needs --insecure-registry HOST:PORT when the daemon is made), and does it ask for a login (this script holds none)? Pull it yourself as $DUSER (sudo -u $DUSER docker -H $dk pull $img) and run this again"
+		fi
+		u="$(as_user docker -H "$dk" image inspect --format '{{.Config.User}}' "$img")"
+		valid '^[1-9][0-9]*(:[1-9][0-9]*)?$' "$u" || die "the image $img is in $DUSER's daemon but would run as '${u:-no user}': Cirak starts only an image whose user is a number that is not 0 (USER 10001 in its Dockerfile). Nothing was started; build it with such a user"
+	done
+}
 build_parts() { # build_parts <dir> <root> <record|norecord>: build for the image's tag into a new <dir> (the directory <root> is made when it is not there)
 	local dest="$1" root="$2" rec="$3" built part
 	image_tag
@@ -244,11 +270,11 @@ if [ "$CMD" = undo ]; then
 	# directory and the tree it was told, the user it was told) with no other field; one line that is not refuses the whole record, before the question and before anything is removed.
 	while read -r kind value extra || [ -n "$kind" ]; do
 		case "$kind" in
-		aptkey | aptsource) valid '^[0-9a-f]{64}$' "$extra" || die "refused: $RECORD has a $kind line without the sum of what was written; nothing was changed" ;;
+		aptkey | aptsource | delegate) valid '^[0-9a-f]{64}$' "$extra" || die "refused: $RECORD has a $kind line without the sum of what was written; nothing was changed" ;;
 		*) [ -z "$extra" ] || die "refused: $RECORD has a line with more than a kind and a path; nothing was changed" ;;
 		esac
 		case "$kind $value" in
-		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER" | "aptkey $APTKEY" | "aptsource $APTSRC") ;;
+		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER" | "aptkey $APTKEY" | "aptsource $APTSRC" | "delegate $DELEGATE") ;;
 		*) die "refused: $RECORD names something this script does not write ($kind $value); it is not trusted and nothing was changed" ;;
 		esac
 		kind="" value="" extra=""
@@ -256,6 +282,7 @@ if [ "$CMD" = undo ]; then
 	say "This removes ONLY what this script wrote down that it made:"
 	sed 's/^/  /' "$RECORD"
 	say "Packages are not removed, nor anything that was there before. A tree is removed only if it is empty."
+	say "The images this script pulled into $DUSER's daemon (the workspace image and the egress proxy's) are not removed by it: they go with the user's home when the user is removed below, and stay when $DUSER was there before (remove them yourself: docker image rm as $DUSER)."
 	if grep -q '^user ' "$RECORD"; then
 		say "Removing the user runs userdel -r: it removes the home of the user $DUSER, with every workspace image and volume of its rootless daemon (they are not copied anywhere)."
 	fi
@@ -264,14 +291,15 @@ if [ "$CMD" = undo ]; then
 		case "$kind" in
 		file) rm -f -- "$value" 2>/dev/null || sudo rm -f -- "$value" ;;
 		tmpfiles | apparmor) sudo rm -f -- "$value" ;;
-		aptkey | aptsource) # only a file that is still what this script wrote: a file the person put there since is theirs
+		aptkey | aptsource | delegate) # only a file that is still what this script wrote: a file the person put there since is theirs
 			if [ ! -e "$value" ]; then continue; fi
 			have=""
 			read -r have _ < <(sha256sum -- "$value") || have=""
-			if [ "$have" = "$sum" ]; then sudo rm -f -- "$value"; else say "  left $value: it is not what this script wrote"; fi ;;
+			if [ "$have" = "$sum" ]; then sudo rm -f -- "$value"; else say "  left $value: it is not what this script wrote"; fi
+			if [ "$kind" = delegate ]; then sudo rmdir -- "$DELEGATE_DIR" 2>/dev/null || true; sudo systemctl daemon-reload || true; fi ;;
 		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
 		parts) # only the two programs this script put there and the two directories, if they are then empty
-			sudo rm -f -- "$value/bin/cirak-ws-run" "$value/bin/cirak-ws-agent"
+			sudo rm -f -- "$value/bin/cirak-ws-run" "$value/bin/cirak-ws-agent" "$value/bin/claude"
 			sudo rmdir -- "$value/bin" "$value" 2>/dev/null || say "  left $value: it holds something this script did not put there" ;;
 		user)
 			sudo loginctl disable-linger "$value" || true
@@ -363,10 +391,28 @@ if [ "$CMD" = upgrade ]; then
 	say "  - set CIRAK_IMAGE and CIRAK_APPS in $DIR/.env (a copy: .env.before-upgrade)"
 	say "  - set workspace.apps_dir in the configuration to $NEWAPPS (container-init --set-apps-dir, in the config volume)"
 	say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+	say "  - look, as $DUSER, whether the images the workspaces are made from (the template's and the egress proxy's, as $DIR/workspaces.json and .env name them) are in its daemon, and pull the ones that are not"
 	say "Nothing is removed: the old parts $OLDAPPS stay, and so do the workspaces (a workspace of the old release is brought forward by the Bridge, ADR-038 A15)."
 	if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 	ask || { say "Nothing was changed."; exit 1; }
 	IMAGE_NEW="$IMAGE"
+	# TRIAL-FIX-7 (#3143): the images the workspaces are made from (workspaces.json, .env) are looked at in the daemon again and pulled when they are not there (a pruned daemon): the new Bridge image is not one of them
+	DUID="$(id -u "$DUSER")"
+	DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+	STEP="the images of the workspaces in $DUSER's daemon"
+	UPIMGS=()
+	tpl_img="$(sudo cat "$DIR/workspaces.json")"
+	while [[ $tpl_img =~ \"image\":\"([^\"]+)\"(.*)$ ]]; do
+		one="${BASH_REMATCH[1]}" tpl_img="${BASH_REMATCH[2]}" # valid() is a [[ =~ ]] too and would replace BASH_REMATCH
+		if valid "$image_re" "$one"; then UPIMGS+=("$one"); fi
+	done
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^CIRAK_EGRESS_PROXY_IMAGE=(.+)$ ]]; then
+			one="${BASH_REMATCH[1]}"
+			if valid "$image_re" "$one"; then UPIMGS+=("$one"); fi
+		fi
+	done < "$DIR/.env"
+	if [ "${#UPIMGS[@]}" -gt 0 ]; then pull_images "${UPIMGS[@]}"; fi
 	STEP="the parts of $TAG in $NEWAPPS"
 	if [ "$NEED_BUILD" = 1 ]; then
 		build_parts "$NEWAPPS" "$OLDROOT" norecord
@@ -428,7 +474,7 @@ dv="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 docker compose version >/dev/null 2>&1 || die "docker compose is needed"
 
 # ---- what is already there
-NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0 NEED_APPS=0
+NEED_DELEGATE=0 NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0 NEED_APPS=0
 # TRIAL-FIX-1 (#3042): the question is the STATUS of each package, `install ok installed`. dpkg-query answers 0 for a package it only knows (`unknown ok not-installed`, `deinstall ok config-files`),
 # so its exit code says nothing; only the first line of its answer for one package is read (a package of two architectures answers with two).
 pkg_installed() { # pkg_installed <package>: EVERY line of the answer (a package of two architectures answers twice) is an installed state; a package held back by the person is installed
@@ -650,6 +696,7 @@ ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
 esac
 loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED_LINGER=1
 [ -e "$TMPFILES" ] || NEED_TMPFILES=1
+[ -e "$DELEGATE" ] || NEED_DELEGATE=1
 sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
 [ -d "$DATA" ] || NEED_TREE=1
 parts_complete "$APPS" || NEED_APPS=1
@@ -684,6 +731,7 @@ if [ "$NEED_PROFILE" = 1 ]; then
 	say "    installs ONE narrow AppArmor profile for /usr/bin/rootlesskit ($PROFILE), the way Docker's rootless guide does, and loads it. Narrow by path, but in effect it lets whatever runs under rootlesskit"
 	say "    (rootlesskit runs any program it is given, for any local user who may execute it) create user namespaces, which is what the setting stops for everybody else"
 fi
+step "$NEED_DELEGATE" "delegate the cgroup controllers cpu, cpuset, io, memory and pids to the users' service managers (the file $DELEGATE, then systemctl daemon-reload). It is HOST-WIDE: it is for every user's manager, not only $DUSER's. Without it the rootless daemon refuses a workspace's CPU limit, and nothing starts" "the cgroup delegation"
 step "$NEED_LINGER" "keep $DUSER's services running without a login (lingering)" "lingering for $DUSER"
 step "$NEED_TMPFILES" "make the socket directory $SOCKDIR at every boot (a file in /etc/tmpfiles.d), owned by $DUSER, mode 0750" "the socket directory"
 if [ -n "$INSECURE" ]; then
@@ -694,6 +742,7 @@ if [ -n "$INSECURE" ]; then
 	fi
 fi
 step "$NEED_DAEMON" "install and start $DUSER's rootless daemon with its socket in $SOCKDIR (dockerd-rootless-setuptool.sh install)" "the rootless daemon"
+say "  - pull, as $DUSER into its daemon, exactly these two images by their digests: the workspace image $WSIMAGE and the egress proxy's $EGRESS (Cirak never pulls an image; an image that is there already is not pulled again). Each is then checked to run as a numeric user that is not root, as the Bridge requires. They stay in the daemon: \`undo\` does not remove them"
 if [ "$HAVE_DJ" = 1 ]; then
 	say "  - it REPLACES the existing $DAEMONJSON (the daemon's host line must name the socket directory); a copy is kept as $DAEMONJSON.first-install.bak"
 fi
@@ -719,9 +768,6 @@ if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 ask || { say "Nothing was changed."; exit 1; }
 
 # ---- do it
-# TRIAL-FIX-4 (#3106): the daemon's user starts from NOTHING of the caller's: a sudo that keeps the environment would hand on XDG_CONFIG_HOME, HOME or DOCKER_CONFIG and the daemon's files would go to the caller's
-# home (seen: `mkdir: cannot create directory '/home/runner'`). So it is `env -i` with the user's own values, from `/`.
-as_user() { (cd / && sudo -u "$DUSER" env -i "HOME=$DHOME" "USER=$DUSER" "LOGNAME=$DUSER" "SHELL=/bin/bash" "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"); }
 tmp="$(mktemp -d)"
 trap 'finish $?' EXIT
 
@@ -785,6 +831,18 @@ fi
 DUID="$(id -u "$DUSER")"
 DGID="$(id -g "$DUSER")"
 DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+STEP="the cgroup delegation ($DELEGATE)"
+if [ "$NEED_DELEGATE" = 1 ]; then
+	printf '%s' "$DELEGATE_TEXT" > "$tmp/delegate"
+	sudo install -d -m 0755 "$DELEGATE_DIR"
+	sudo install -m 0644 "$tmp/delegate" "$DELEGATE"
+	read -r dsum _ < <(sha256sum -- "$tmp/delegate")
+	record "delegate $DELEGATE $dsum"
+	sudo systemctl daemon-reload
+	if systemctl is-active --quiet "user@$DUID.service" 2>/dev/null; then
+		say "NOTE: the service manager of $DUSER is running already: it takes the delegation after it restarts (sudo systemctl restart user@$DUID.service: that stops $DUSER's daemon and its containers). This script does not restart it."
+	fi
+fi
 STEP="the AppArmor profile for rootlesskit"
 if [ "$NEED_PROFILE" = 1 ]; then
 	cat > "$tmp/profile" <<'EOF'
@@ -835,6 +893,11 @@ if [ "$NEED_DAEMON" = 1 ]; then
 	while [ "$n" -gt 0 ] && ! sudo test -S "$SOCKDIR/docker.sock"; do sleep 1; n=$((n - 1)); done
 	if [ "$WAITS" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || { sudo ls -lan "$SOCKDIR" >&2 || true; die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; }; fi
 fi
+STEP="the daemon's limits (docker info)"
+q="$(as_user docker -H "unix://$SOCKDIR/docker.sock" info --format '{{.CPUCfsQuota}}' 2>/dev/null || true)"
+[ "$q" = true ] || die "$DUSER's daemon cannot limit CPU (docker info says CPUCfsQuota is '${q:-nothing}'): the cpu controller is not delegated to its service manager, and the daemon refuses a workspace made with a CPU limit. The file $DELEGATE says it; a manager that ran before the file was written takes it after sudo systemctl restart user@$DUID.service (that stops $DUSER's daemon and containers), then run this again"
+STEP="the two images in $DUSER's daemon (docker pull as $DUSER)"
+pull_images "$WSIMAGE" "$EGRESS"
 STEP="the state tree $DATA"
 if [ "$NEED_TREE" = 1 ]; then
 	sudo install -d -o 65532 -g 65532 -m 0710 "$DATA"

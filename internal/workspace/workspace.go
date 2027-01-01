@@ -187,7 +187,8 @@ const (
 	ReasonClaudeAuthDefault = "claude_auth_default"  // the default profile with Claude authentication before the live checks (D92 item 1, HP3)
 	ReasonProfileInvalid    = "profile_invalid"      // a field of the profile is outside what the render accepts
 	ReasonSecretMissing     = "secret_missing"       // a secret the workspace was rendered with is no longer in its profile (restart, HP2)
-	ReasonImage             = "workspace_image"      // the image is missing (the Bridge never pulls) or would run as root
+	ReasonImage             = "workspace_image"      // the image is not in the daemon (the Bridge never pulls)
+	ReasonImageRoot         = "workspace_image_root" // the image is there and would run as root, as no declared user or as a name (TRIAL-FIX-7): not "is missing", which is a different fact for a person
 	ReasonOwnership         = "workspace_ownership"  // the directories of a workspace are not as 7.1 pins them (also: made before CONTAINER-UID, whose lists lack the container uid: delete it and create it again)
 	ReasonUIDMap            = "workspace_uid_map"    // the container's own uid cannot be told from the daemon's map, or is one the plane refuses (CONTAINER-UID, #1763)
 	ReasonSessionUnknown    = "session_unknown"      // no running workspace listed this session (4.3)
