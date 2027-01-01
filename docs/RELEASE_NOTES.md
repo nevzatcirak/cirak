@@ -5,13 +5,49 @@ operator must do.
 
 ## v0.1.0-rc.32 (not cut yet: what main will hold)
 
-This part is written for the person who runs Cirak. It lists what is on the main branch today that rc.31 does not hold; what is still waiting to be merged is not in it. Nothing in it needs an action on upgrade.
+This part is written for the person who runs Cirak. It lists what this release holds that rc.31 does not.
+
+### Before you upgrade
+
+1. **There is nothing to do.** `cirak upgrade --channel rc` asks the new program first, as it did for rc.31: it checks your settings with the new program before anything is stopped or replaced, and a refusal leaves you where you were.
+2. **There is no new setting and no setting has another default.** Your settings, workspaces, agents, published branches, archives and the sign-in of the console stay as they are. Everything below needs nothing from you.
+3. **The container install is unchanged** (`CIRAK_APPS` is rc.31's and stays as it is).
 
 ### What you will see
 
 - **A prompt from Chat may name a model.** For a Claude Code session, when `harness.claude.models` is not set, a prompt may name `default`, `opus`, `sonnet` or `haiku`, and `get_harness_capabilities` lists them (`default` is what runs when no model is said). When you set `harness.claude.models`, that list is what may be named instead.
 - **The limits an answer names are those of that run.** A prompt that names a lower `max_turns` or `max_minutes` is answered with those lower numbers, not the session's own, and `get_execution_status`, `wait_execution` and `get_execution_result` name them too. A title Chat gives `create_session` is not said to be kept: the answer's `title` stays empty unless something kept it, and `title_note` says why (it chose the new agent's name, or it was not kept). The limits are in the answer only for a run the Bridge started itself: for a run it did not start (as after a restart) `execution.limits` is absent.
 - **An agent's page stands beside the list of agents by project.** From 1000 pixels wide, the page of an agent has the agents by project at the left (the open one marked), the agent in the middle and its facts at the right: state, branch, time worked and cost (a fact that is not known is not shown). Its job is the first request, with its day and time. "What it did" is one row for each run, the 20 newest. "Its work" shows only where a source gives an agent's work. The same list stands at the left of Projects, of a project's page and of History. Under 1000 pixels the page is the one column it was. No setting changes.
+- **The live map on Home.** Home has a section with a map of who works: each agent with its face, the step it is on (reading, thinking, writing, running a command, testing, GitHub, the internet, a message) moving towards the agent or away from it, a ring on the one that works and a yellow "!" on the one that waits for you; a failed test is a red cross. Next to it are "Now" and "Latest" in words, and a switch between the map and a list (your browser keeps your choice, on this device only). The page asks every 2 seconds while someone works, every 30 seconds otherwise, and not at all while the tab is hidden; if an answer fails the picture stays and says how old it is. Without JavaScript Home is the list of today. **The live map shows Claude Code agents only; OpenCode agents are not drawn yet, and OpenCode comes later.** The map draws at most 64 agents, those that work first, and says how many it leaves out. With reduced motion there is one still shape and the ring does not turn.
+- **An agent's own live map.** The page of an agent has the same drawing for that agent alone: the agent in the middle, its stations around it (you, thinking, files, commands, tests, GitHub, the internet, helpers) with the count of the run on each, and under it "now" and the counters in words. It shows only while the agent works or waits; afterwards it is one line: the last run's counters and how it ended. A failed test shows red crosses on the line and the tests station keeps a **red ring** until a later test ends without an error. The tool, the model that ran and the machine stand under the job; what is not known is left out.
+- **Home's words for an agent.** Waiting for you (a merge request of Chat waits on it, or it waits for input), Working, Ready (no title, no request, no run yet), Stopped (its workspace is stopped, with how long it was idle when the idle timer stopped it) and Finished. The job of an agent is its title, else its **first request** (its first line, secrets masked, at most 200 characters, kept once by the Bridge when the session accepted it). `create_session` may also say `short_job` for a project's agent: its job in one or two words, 18 characters at most on one line, shown under its name on the live map; a longer one is refused, not cut. Agents made before show what they had ("No job yet").
+- **Archives lists what a removal kept.** The page that listed archived agents is "Archives" and lists three kinds: agents, workspaces removed with their export and projects removed with their copy (removals made before this release are found too). Download and Delete work for each, with the same check of the archive against its list of files first. A folder that cannot be read is listed as such and can be neither downloaded nor deleted from the page. "Delete by itself" still covers agents only; two new boxes, "Also workspaces removed with their export" and "Also projects removed with their copy", widen it when you tick them. After a project is removed the page says "Its copy is in Archives".
+- **Six small things the console showed wrongly.** The Project column of Home's table takes the room the names need (one line, the full name on hover). The "Cancel" link goes with the "Remove" button once a project is off the list. "Decide first" links lead to the workspace with a way back ("Back to removing <project>"). "Server health" says "Server needs a look" with the check's own text where a host check refuses or warns, as Home does. On "Settings you can change" the value stays beside the name, "Not set" says what applies ("Not set (600, built in)") where the key has a documented default. A job title shows no Markdown marks.
+- **The first install reads what dpkg says.** `first-install.sh` took a package dpkg only knew of (removed, its configuration left) for an installed one and stopped at stage 3 with a missing `dockerd-rootless-setuptool.sh`. It now counts a package as present only when dpkg says `install ok installed`, names the step it stopped at, and the first-install trial blocks at once with the script's last line.
+- **The model of an agent, and the model that ran.** `create_session` may name a `model` for a Claude Code agent of a project's workspace (the same closed list as a prompt), and a later prompt without one runs with it; a prompt that names one changes it. Where the agent has no record to keep it in (a session opened by a root, an older workspace, a record that cannot be written) the answer has no `model` and says the model is not kept, and each prompt names its own. `get_session` and the catalog say `model` (what the agent was asked to use) and `model_ran` with `model_ran_short` ("Opus 5.6"), the model its last run named as it ran; what is not known is absent, and the asked model is never shown in its place. OpenCode has no `model_ran`.
+- **The installer may bring Docker's rootless package.** Where apt has no package `docker-ce-rootless-extras` (as on a host without Docker's own apt source), `first-install.sh` shows the plan and asks, unless `--yes` is given, before it changes anything; without `--add-docker-apt-source` it stops and names three ways on. With the flag it adds Docker's own apt source (its key and one file, both recorded; `undo` removes them) and goes on. Nothing is changed before you have seen the plan.
+- **Small things of the live pages.** The red ring of the tests goes when a later test ends without an error, not when the next one starts. An agent that waits for a permission or an answer says "Waiting for you" on the map, in the list at the left and under its name. The Turkish words of the tests read "Testler başarısız oldu ve o zamandan beri geçmedi.", and the sentence about failed tests stands on its own line under the counters at every width.
+
+### What is off in this release
+
+- **The live map draws Claude Code agents only.** An OpenCode agent stands in the list and has no map.
+- **The login page** exists only where Cirak signs people in itself (`console.login` other than `proxy`); behind a proxy it is not there. Unchanged from rc.31.
+- **The second yes** of a change that opens more is not built: as in rc.31, such a change is made in the settings file.
+- **Several users** and **a file for an agent** are as in rc.31: built, not connected.
+- **Kubernetes workspaces** and **your own machines** are unchanged: experimental and off.
+
+### Going back to rc.31
+
+- **Nothing in the configuration file has to be removed.** rc.31 reads every key this release reads.
+- **`workspaces.json`** gains `first_requests` and `short_jobs` for an agent (after the first prompt this release accepts or a `short_job`) and, once an agent is given a model, `agent_models` and `ran_models`. rc.31 reads that file strictly and reports it as invalid when it holds a field it does not know. Before you go back, stop the Bridge and put back a copy made before you upgraded, or take those fields out.
+- **`archives-policy.json`** gains `also` only when you tick one of the two new boxes; rc.31 refuses a policy that holds it. Untick the boxes first, or take the `also` field out.
+- Archives of workspaces and projects are only folders and stay where they are; rc.31 lists agents only.
+
+### Known limits
+
+- The live map draws Claude Code agents only; OpenCode comes later.
+- The page of an agent reads the same answer as Home, at most 64 agents, those that work first; an agent past that bound shows no map.
+- The map has not been looked at in every browser and every width; if a picture is off, tell us.
 
 ## v0.1.0-rc.31 (released 31 December)
 
