@@ -57,13 +57,15 @@ func (s Session) CreatedByBridge() bool {
 }
 
 type MessageInfo struct {
-	ID        string          `json:"id"`
-	Role      string          `json:"role"`
-	SessionID string          `json:"sessionID"`
-	ParentID  string          `json:"parentID,omitempty"`
-	Finish    string          `json:"finish,omitempty"`
-	Error     json.RawMessage `json:"error,omitempty"`
-	Time      struct {
+	ID        string `json:"id"`
+	Role      string `json:"role"`
+	SessionID string `json:"sessionID"`
+	ParentID  string `json:"parentID,omitempty"`
+	Finish    string `json:"finish,omitempty"`
+	// ModelID is the model an assistant message ran with (the flat `modelID` of the pinned schema). The live view shows it only through steps.OpenCodeModel's rule.
+	ModelID string          `json:"modelID,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
+	Time    struct {
 		Created   int64 `json:"created"`
 		Completed int64 `json:"completed,omitempty"`
 	} `json:"time"`

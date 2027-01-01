@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
 type Runner interface {
@@ -214,6 +215,9 @@ type run struct {
 	waiting bool
 	// toolLongSaid is the start of the tool whose "running long" remark wait_execution has already said (#2776); zero when none.
 	toolLongSaid time.Time
+	// OPENCODE-LIVE (#3089, D250): the callIDs (or message#index) of the tool parts the probe has already turned into a step, and whether each was marked failed (1 added, 2 failed). Touched only by the probe,
+	// which runs under op, so it needs no lock. Bounded by maxStepParts.
+	stepSeen map[string]uint8
 	// BUG-UNKNOWN-BUSY (#993): the history read failure classes already logged for this run (a probe repeats every interval). Guarded by mu.
 	historyFailuresLogged map[string]bool
 	// CONSOLE-S5a: the manager to tell when the state changes, the title the native session had when the run began, and the state last told. Guarded by mu.
@@ -222,6 +226,8 @@ type run struct {
 	emitted string
 }
 type Manager struct {
+	// board (OPENCODE-LIVE, #3089, D250) holds the steps and the model of the runs this Manager monitors, keyed by steps.OpenCodeKey. Only the probe writes it, from the history it already reads.
+	board *steps.Board
 	// observer is told of every change of an execution's state (SetObserver).
 	observer atomic.Pointer[func(Event)]
 	// waits counts the wait_execution calls in flight (ADR-034 S1); at most MaxWaits.
@@ -282,7 +288,7 @@ type Manager struct {
 func New(r Runner) *Manager { return NewWithTiming(r, 5*time.Minute, 500*time.Millisecond) }
 func NewWithTiming(r Runner, timeout, interval time.Duration) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{r: r, runs: map[string]*run{}, busy: map[string]string{}, lifecycle: map[string]string{}, keys: map[string]string{}, fingerprints: map[string][32]byte{}, pending: map[string]chan struct{}{}, ctx: ctx, cancel: cancel, timeout: timeout, interval: interval, replies: map[replyKey]*replyRecord{}, processStart: time.Now().UTC().Format("2006-01-02T15:04:05Z"), reconcileTimeout: 5 * time.Second, reconcileSlots: make(chan struct{}, 4), admissionSlots: make(chan struct{}, 4), stallThreshold: defaultStallThreshold, toolLongThreshold: defaultToolLongThreshold, clock: time.Now}
+	return &Manager{board: steps.NewBoard(), r: r, runs: map[string]*run{}, busy: map[string]string{}, lifecycle: map[string]string{}, keys: map[string]string{}, fingerprints: map[string][32]byte{}, pending: map[string]chan struct{}{}, ctx: ctx, cancel: cancel, timeout: timeout, interval: interval, replies: map[replyKey]*replyRecord{}, processStart: time.Now().UTC().Format("2006-01-02T15:04:05Z"), reconcileTimeout: 5 * time.Second, reconcileSlots: make(chan struct{}, 4), admissionSlots: make(chan struct{}, 4), stallThreshold: defaultStallThreshold, toolLongThreshold: defaultToolLongThreshold, clock: time.Now}
 }
 func (m *Manager) Close() {
 	m.mu.Lock()
@@ -595,6 +601,9 @@ retry:
 	m.wg.Add(1)
 	m.mu.Unlock()
 	initial := snapshot(x.view)
+	if k := steps.OpenCodeKey(session); k != "" {
+		m.board.Begin(k, now) // a new run of the session: its counters begin again, the steps of earlier runs stay as older steps
+	}
 	x.mu.Lock()
 	x.emitLocked() // the first state, submitting
 	x.mu.Unlock()
