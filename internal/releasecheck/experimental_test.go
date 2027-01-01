@@ -85,7 +85,7 @@ func TestTheDocumentsThatContradictedTheCodeAreMended(t *testing.T) {
 	}
 	// and the statuses stay PROPOSED: a mended sentence is not an acceptance
 	for _, f := range []string{"docs/adr/ADR-042-workspaces-on-several-machines.md", "docs/adr/ADR-031-A5-password-sign-in-from-a-setup-code.md"} {
-		if !strings.Contains(read(t, f), "PROPOSED") {
+		if !regexp.MustCompile(`Status: \*\*PROPOSED`).MatchString(read(t, f)) {
 			t.Errorf("%s is no longer PROPOSED", f)
 		}
 	}
