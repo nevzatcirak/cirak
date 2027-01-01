@@ -26,6 +26,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // DOCKER-3 (task #2488, ADR-038 A17 4.2): the first start of Cirak in a container. `cirak container-init` runs once, in a one-shot service with the config volume mounted writable, and writes:
@@ -35,7 +36,7 @@ import (
 const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
        cirak container-init --config FILE --set-apps-dir DIR
        cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
-                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] [--egress-proxy-image NAME@sha256:HEX] [--default-template NAME] --docker-host unix:///SOCKET --daemon-uid UID]
+                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] [--egress-proxy-image NAME@sha256:HEX] [--default-template NAME] [--uid-map "0 UID 1;1 SUB COUNT"] --docker-host unix:///SOCKET --daemon-uid UID]
                             [--with-console --console-listen IP:PORT --console-dir DIR --console-password-dir DIR --gate-secret-file FILE [--console-email EMAIL]]
                             [--projects-dir DIR --remote-allow ORG[,ORG...]]
 
@@ -64,6 +65,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	appsDir := fs.String("apps-dir", "", "workspace.apps_dir, the directory of Cirak's parts that `cirak workspace apps build` made, outside --state-dir (with --with-workspaces; empty: none)")
 	egressImage := fs.String("egress-proxy-image", "", "workspace.egress_proxy_image, the image of the egress proxy pinned by digest (name@sha256:<64 hex>; with --with-workspaces): a template whose harness calls a model cannot be served without it")
 	defaultTemplate := fs.String("default-template", "", "workspace.default_template, the template a cloned project's workspace is made from (with --with-workspaces; a name in the templates file): without it Chat's binding of a project is refused")
+	uidMap := fs.String("uid-map", "", "workspace.docker.uid_map, the daemon's user map as the operator states it: the lines of the daemon's /proc/<pid>/uid_map joined by ';' (with --with-workspaces; D256: Cirak in a container cannot read it; empty: the map is read from /proc, as on a host)")
 	claudeVersion := fs.String("claude-version", "", "harness.claude.versions, the ONE version of the person's own Claude Code that is in the parts (with --with-workspaces and --apps-dir; empty: the adapter stays off): the adapter then runs in single_user mode with harness.claude.command <apps-dir>/bin/claude; Cirak holds no Claude login or token")
 	claudeHome := fs.String("claude-home", "/var/lib/cirak", "harness.claude.home: the home directory of the Bridge's user in the image (with --claude-version)")
 	dockerHost := fs.String("docker-host", "", "workspace.docker.host, the filter's socket (with --with-workspaces)")
@@ -118,6 +120,14 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 			return fail("--apps-dir must be an absolute, clean path")
 		case p == *stateDir || strings.HasPrefix(p, *stateDir+"/") || strings.HasPrefix(*stateDir, p+"/"):
 			return fail("--apps-dir must be outside --state-dir (the Bridge refuses a parts directory inside the state tree, or above it): build the parts in a directory of their own")
+		}
+	}
+	if *uidMap != "" { // D256 (TRIAL-FIX-8): the statement is judged with the Bridge's own rules before a byte is written
+		if !*withWS {
+			return fail("--uid-map is part of the workspace part: give --with-workspaces too")
+		}
+		if _, err := docker.StatedUIDMap(*uidMap, uint32(*daemonUID)); err != nil {
+			return fail("--uid-map: %v (the lines of the daemon's /proc/<pid>/uid_map joined by ';', and one of them maps id 0 to --daemon-uid)", err)
 		}
 	}
 	if *claudeVersion != "" { // TRIAL-FIX-6 (#3122): the pin is one plain version, and the adapter needs the parts it runs from
@@ -232,6 +242,9 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if *withWS {
 		ws := map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
 			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
+		if *uidMap != "" {
+			ws["docker"].(map[string]any)["uid_map"] = *uidMap // D256
+		}
 		if *appsDir != "" {
 			ws["apps_dir"] = *appsDir
 		}

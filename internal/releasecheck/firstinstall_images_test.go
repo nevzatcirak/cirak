@@ -207,7 +207,64 @@ func TestEveryStageOfTheTrialWritesItsOwnLineWhenACommandStopsIt(t *testing.T) {
 	if strings.Count(src, "trap 'last=\"$BASH_COMMAND (line $LINENO)\"' ERR") != 6 || strings.Count(src, "set -eEu") != 6 {
 		t.Error("the six stages do not all keep the command that stopped them")
 	}
-	if !strings.Contains(src, `echo "stage $n wrote no line" >&2`) {
+	if !strings.Contains(src, `echo "stage $st wrote no line" >&2`) {
 		t.Error("the verdict does not name a stage that wrote no line")
+	}
+}
+
+// D256 (TRIAL-FIX-8): the script reads the daemon's user map from its own process and states it in .env, for the Bridge in its container, which cannot read it
+func TestTheScriptStatesTheDaemonsUserMapInTheEnvFile(t *testing.T) {
+	f := newFI(t)
+	code, out := f.run("y\n", args()...)
+	if code != 0 || !strings.Contains(out, "read the daemon's user map from its own process") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if env := read2(t, filepath.Join(f.dir, ".env")); !strings.Contains(env, "\nCIRAK_UID_MAP=0 1005 1;1 100000 65536\n") {
+		t.Errorf(".env does not state the map:\n%s", env)
+	}
+}
+
+func TestADaemonsMapThatIsNotUnderstoodStopsTheScriptBeforeTheImagesAndTheStack(t *testing.T) {
+	for name, m := range map[string]string{
+		"it is not the daemon's (id 0 is another user's)": "0 1006 1\n1 100000 65536\n",
+		"no id 0":             "1 100000 65536\n",
+		"four fields":         "0 1005 1 9\n",
+		"a word":              "0 1005 x\n",
+		"a payload":           "0 1005 1;touch /tmp/x\n",
+		"nothing":             "",
+		"more than 340 lines": strings.Repeat("1 100000 1\n", 341) + "0 1005 1\n",
+	} {
+		f := newFI(t)
+		if err := os.WriteFile(filepath.Join(f.bin, "uidmap"), []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, out := f.run("y\n", args()...)
+		if code == 0 || !strings.Contains(out, "STOPPED at the step: the daemon's user map") || strings.Contains(f.calls(), " pull ") || strings.Contains(f.calls(), " up -d") {
+			t.Errorf("%s: exit %d, calls:\n%s\n%s", name, code, f.calls(), out)
+		}
+	}
+}
+
+func TestTheComposeFileAndTheEnvExampleCarryTheUserMap(t *testing.T) {
+	if !strings.Contains(read(t, "deploy/cirak-container/compose.workspaces.yaml"), "      - --uid-map\n      - ${CIRAK_UID_MAP:-}\n") {
+		t.Error("cirak-init is not given CIRAK_UID_MAP (empty: the map is read from /proc)")
+	}
+	if !strings.Contains(read(t, "deploy/cirak-container/.env.example"), "\n# CIRAK_UID_MAP=\n") {
+		t.Error(".env.example has no CIRAK_UID_MAP line for the script to set")
+	}
+}
+
+// the desk's run of #3109 (80f4454b): "commands by hand: 9 to install" (it was 2) and stage 8's before/after not equal. The first was the verdict step's own loop variable clobbering the count; the
+// second was the comparison, which took the adapter's command line (it follows the parts by design) for a change of the configuration.
+func TestTheVerdictsLoopDoesNotUseTheCountOfCommandsAndTheUpgradeComparesWhatMustStay(t *testing.T) {
+	src := read(t, trialText)
+	if strings.Contains(src, "for n in 1 2 3 4 5 6 7 8 9") || !strings.Contains(src, "for st in 1 2 3 4 5 6 7 8 9; do") {
+		t.Error("the verdict's loop uses n, the count of commands by hand")
+	}
+	if !strings.Contains(src, `grep -v -e '"apps_dir"' -e '"command": ".*/apps.*/bin/claude"'`) {
+		t.Error("the upgrade's comparison of the configuration takes the adapter's command for a change")
+	}
+	if !strings.Contains(src, `grep -q '"command": ".*/apps-v.*/bin/claude"'`) {
+		t.Error("the trial does not check that the adapter's command followed the parts")
 	}
 }

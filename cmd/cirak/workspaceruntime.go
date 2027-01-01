@@ -265,6 +265,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		OnRemake:        remakeAudit(audit.Default()),      // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail
 		Delete:          deleteConfigOf(s),                 // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
 		UIDMap:          uidMapFor(d, s, uint32(uid)),      // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
+		UIDMapStated:    s.DockerUIDMap != "",              // D256: or from the operator's statement, proved by the first workspace that starts
 		CodeServer:      codeServerConfig(s),
 		Socket:          strings.TrimPrefix(s.DockerHost, "unix://"), Filtered: s.DockerMode == workspace.DockerModeFiltered, Volume: volumeModeOf(s), DaemonUID: filteredDaemonUID(s, daemon), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,

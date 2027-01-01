@@ -68,6 +68,10 @@ services:
       - --default-template
       - ${CIRAK_DEFAULT_TEMPLATE:-default}
       # TRIAL-FIX-6 (#3122): the ONE version of the person's own Claude Code that is in the parts (bin/claude); empty = the Claude Code adapter stays off. Cirak holds no Claude login or token.
+      # D256 (TRIAL-FIX-8): the rootless daemon's user map as the host says it (/proc/<pid of its dockerd>/uid_map, lines joined by ;): Cirak in a container cannot read it, so the operator states it; the
+      # first workspace that starts proves it. Empty: the map is read from /proc, as on a host.
+      - --uid-map
+      - ${CIRAK_UID_MAP:-}
       - --claude-version
       - ${CIRAK_CLAUDE_VERSION:-}
     volumes:

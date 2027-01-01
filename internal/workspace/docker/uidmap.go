@@ -60,6 +60,30 @@ func ParseUIDMap(b []byte) ([]IDRange, error) {
 	return out, nil
 }
 
+// ParseUIDMapText reads the map as the operator states it in the configuration (D256): the lines of /proc/<pid>/uid_map joined by `;` (`0 1005 1;1 100000 65536`), with the rules of ParseUIDMap.
+func ParseUIDMapText(s string) ([]IDRange, error) {
+	return ParseUIDMap([]byte(strings.ReplaceAll(s, ";", "\n")))
+}
+
+// StatedUIDMap is the UIDMapSource of a map the operator stated (D256): the same ranges for every call, whatever the socket. It is checked against the daemon's uid here: the map must say that the
+// daemon's own user is the user of the namespace's id 0 (the line `0 <daemon uid> 1`, or a range that starts with it), or it is not the map of the daemon the operator named.
+func StatedUIDMap(text string, daemonUID uint32) (UIDMapSource, error) {
+	m, err := ParseUIDMapText(text)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	for _, r := range m {
+		if r.Inside == 0 && r.Outside == uint64(daemonUID) {
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, errors.New("docker: the stated uid map does not map id 0 to the daemon's user")
+	}
+	return func(string, uint32) ([]IDRange, error) { return m, nil }, nil
+}
+
 // ContainerUID is the host uid of the user the image runs as (`10001` or `10001:10001`, never root), through the daemon's own map. It is refused when the user is not mapped, when it
 // maps to the Bridge's or the daemon's uid, to root, or to a uid that is a host account (below MinMappedUID), and when the range it sits in contains the Bridge's or the daemon's uid
 // (a container user that could be another of them).

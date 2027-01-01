@@ -221,6 +221,29 @@ image_tag() { # image_tag: the release tag the image says it is (TAG), or the sc
 # TRIAL-FIX-7 (#3143): Cirak never pulls an image (by design), and nothing else brought the workspace image and the egress proxy's into the rootless daemon: the provider then said "the worker image is
 # missing". So this script does it, as the daemon's own user, for exactly the two images it was given (each by its digest), and then asks the daemon for the user of each with the rule the Bridge
 # has (a numeric non-root user: `^[1-9][0-9]*(:[1-9][0-9]*)?$`), so that a person is told here, in a plain sentence, what the Bridge would refuse later with one word. What is in the daemon already is not pulled again.
+# D256 (TRIAL-FIX-8): Cirak in a container cannot read the rootless daemon's /proc/<pid>/uid_map (another PID namespace, a filter in between), so the person's statement of it goes into the configuration,
+# and this script reads it where it can: on the host, from the running daemon's own process (the dockerd of $DUSER's daemon: the same namespace every container of it is made in). Every line is three
+# decimal numbers (at most 340 lines, as the kernel allows) and one of them maps id 0 to the daemon's uid, or the script stops: the Bridge judges the same with its own rules and proves the map on the
+# first workspace that starts. The map is put in .env as CIRAK_UID_MAP, its lines joined by `;`.
+read_uid_map() {
+	local src="${CIRAK_FIRST_INSTALL_UIDMAP_FILE:-}" pid="" a b c extra n=0 zero=0 out=""
+	if [ "${CIRAK_FIRST_INSTALL_TEST:-}" != 1 ]; then src=""; fi
+	if [ -z "$src" ]; then
+		pid="$(pgrep -u "$DUID" -x dockerd | head -n 1 || true)"
+		valid '^[0-9]+$' "$pid" || die "the daemon's own process (dockerd of $DUSER) was not found: its user map (/proc/PID/uid_map) is what Cirak in a container cannot read, and it is the person's statement in the configuration. Is the daemon running (systemctl --user status docker, as $DUSER)?"
+		src="/proc/$pid/uid_map"
+	fi
+	[ -r "$src" ] || die "$src cannot be read: the daemon's user map is what the configuration must state"
+	while read -r a b c extra || [ -n "$a" ]; do
+		[ -n "$a$b$c$extra" ] || continue
+		n=$((n + 1))
+		[ "$n" -le 340 ] && [ -z "$extra" ] && valid '^[0-9]{1,10}$' "$a" && valid '^[0-9]{1,10}$' "$b" && valid '^[0-9]{1,10}$' "$c" || die "$src is not a user map of lines with three decimal numbers"
+		if [ "$a" = 0 ] && [ "$b" = "$DUID" ]; then zero=1; fi
+		out="${out:+$out;}$a $b $c"
+	done < "$src"
+	[ "$n" -ge 1 ] && [ "$zero" = 1 ] || die "the user map in $src does not map id 0 to $DUSER's uid $DUID: it is not the map of $DUSER's daemon"
+	UIDMAP="$out"
+}
 pull_images() { # pull_images <image>...
 	local img u dk="unix://$SOCKDIR/docker.sock"
 	for img in "$@"; do
@@ -742,6 +765,7 @@ if [ -n "$INSECURE" ]; then
 	fi
 fi
 step "$NEED_DAEMON" "install and start $DUSER's rootless daemon with its socket in $SOCKDIR (dockerd-rootless-setuptool.sh install)" "the rootless daemon"
+say "  - read the daemon's user map from its own process (/proc/PID/uid_map of $DUSER's dockerd) and state it in the configuration (CIRAK_UID_MAP in .env): Cirak in a container cannot read it itself, and it proves the statement on the first workspace it starts"
 say "  - pull, as $DUSER into its daemon, exactly these two images by their digests: the workspace image $WSIMAGE and the egress proxy's $EGRESS (Cirak never pulls an image; an image that is there already is not pulled again). Each is then checked to run as a numeric user that is not root, as the Bridge requires. They stay in the daemon: \`undo\` does not remove them"
 if [ "$HAVE_DJ" = 1 ]; then
 	say "  - it REPLACES the existing $DAEMONJSON (the daemon's host line must name the socket directory); a copy is kept as $DAEMONJSON.first-install.bak"
@@ -896,6 +920,9 @@ fi
 STEP="the daemon's limits (docker info)"
 q="$(as_user docker -H "unix://$SOCKDIR/docker.sock" info --format '{{.CPUCfsQuota}}' 2>/dev/null || true)"
 [ "$q" = true ] || die "$DUSER's daemon cannot limit CPU (docker info says CPUCfsQuota is '${q:-nothing}'): the cpu controller is not delegated to its service manager, and the daemon refuses a workspace made with a CPU limit. The file $DELEGATE says it; a manager that ran before the file was written takes it after sudo systemctl restart user@$DUID.service (that stops $DUSER's daemon and containers), then run this again"
+STEP="the daemon's user map (its dockerd's /proc/PID/uid_map)"
+UIDMAP=""
+read_uid_map
 STEP="the two images in $DUSER's daemon (docker pull as $DUSER)"
 pull_images "$WSIMAGE" "$EGRESS"
 STEP="the state tree $DATA"
@@ -914,10 +941,10 @@ STEP="the file $DIR/.env"
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
-		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" FI_CIRAK_CLAUDE_VERSION="$CLAUDEVER" awk '
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" FI_CIRAK_CLAUDE_VERSION="$CLAUDEVER" FI_CIRAK_UID_MAP="$UIDMAP" awk '
 		BEGIN {
 			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
-			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE CIRAK_CLAUDE_VERSION", unc, " ")
+			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE CIRAK_CLAUDE_VERSION CIRAK_UID_MAP", unc, " ")
 		}
 		{
 			out = $0
@@ -928,7 +955,7 @@ if [ "$NEED_ENV" = 1 ]; then
 	put_env "$tmp/env"
 	record "file $DIR/.env"
 else
-	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR, $DATA and the parts directory CIRAK_APPS=$APPS"
+	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR, $DATA, the parts directory CIRAK_APPS=$APPS and the daemon's user map CIRAK_UID_MAP=$UIDMAP"
 fi
 cd "$DIR"
 STEP="starting the stack (docker compose up -d)"

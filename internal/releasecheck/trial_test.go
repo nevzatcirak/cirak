@@ -240,7 +240,7 @@ func TestTheTrialBuildsTheWorkerImageAndUpgradesWithTheScript(t *testing.T) {
 		`--workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE"`,
 		`first-install.sh --yes --dir "$TRIAL/way" upgrade --image "$two" --parts-release "$PARTS_RELEASE"`,
 		`printf '%s\n' "bash first-install.sh upgrade --image NEW@sha256:..." >> "$TRIAL/hand-upgrade"`, // exactly one line is the person's whole upgrade
-		`grep -q '^CIRAK_APPS=.*/apps-v' .env`, `grep -v '"apps_dir"'`,
+		`grep -q '^CIRAK_APPS=.*/apps-v' .env`, `grep -v -e '"apps_dir"' -e '"command": ".*/apps.*/bin/claude"'`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial text lacks %q", want)

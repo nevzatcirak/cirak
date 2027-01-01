@@ -120,3 +120,53 @@ func TestTheEgressProxyImageMustBePinnedByDigestAtTheFirstStep(t *testing.T) {
 		}
 	}
 }
+
+// D256 (TRIAL-FIX-8): the daemon's user map is the operator's statement in the configuration, judged with the Bridge's own rules before a byte is written.
+func TestTheFirstStartWritesTheDaemonsUserMapTheOperatorStated(t *testing.T) {
+	const m = "0 1005 1;1 100000 65536"
+	c := newCI(t)
+	tpl := tfTemplates(t, c, "claudecode")
+	if code, _, errb := c.run(tfClaudeArgs(c, tpl, "--uid-map", m)); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	raw, _ := os.ReadFile(filepath.Join(c.dir, "config.json"))
+	f, err := config.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Values["workspace.docker.uid_map"].Str != m {
+		t.Errorf("workspace.docker.uid_map = %q", f.Values["workspace.docker.uid_map"].Str)
+	}
+	c2 := newCI(t) // none stated: the key is not written (the map is read from /proc, as on a host)
+	if code, _, errb := c2.run(tfClaudeArgs(c2, tfTemplates(t, c2, "claudecode"))); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(c2.dir, "config.json")); strings.Contains(string(raw), "uid_map") {
+		t.Errorf("a map was written that nobody stated:\n%s", raw)
+	}
+}
+
+func TestAStatedUserMapIsRefusedBeforeAByteIsWritten(t *testing.T) {
+	for name, m := range map[string]string{
+		"a word":                       "0 1005 x",
+		"two fields":                   "0 1005",
+		"an empty range":               "0 1005 0",
+		"id 0 is another user's":       "0 1006 1;1 100000 65536",
+		"no id 0":                      "1 100000 65536",
+		"a payload":                    "0 1005 1;1 100000 65536\"}",
+		"more lines than the kernel's": strings.Repeat("1 100000 1;", 341) + "0 1005 1",
+	} {
+		c := newCI(t)
+		code, _, errb := c.run(tfClaudeArgs(c, tfTemplates(t, c, "claudecode"), "--uid-map", m))
+		if code == 0 || !strings.Contains(errb, "--uid-map") {
+			t.Errorf("%s: exit %d %q", name, code, errb)
+		}
+		if _, err := os.Stat(filepath.Join(c.dir, "config.json")); err == nil {
+			t.Errorf("%s: a configuration was written", name)
+		}
+	}
+	c := newCI(t) // the statement without the workspace part
+	if code, _, errb := c.run(c.args("--uid-map", "0 1005 1")); code == 0 || !strings.Contains(errb, "--with-workspaces") {
+		t.Errorf("no workspace part: exit %d %q", code, errb)
+	}
+}

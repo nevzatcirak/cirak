@@ -265,6 +265,11 @@ func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, 
 		if errors.As(err, &we) && we.Reason == workspace.ReasonDaemonUnreachable { // TRIAL-FIX-4: the filter answered and could not ask the daemon: the sentence names the socket and what to look at
 			err = fmt.Errorf("%s answered as the filter, but the filter could not ask the daemon behind it (its /info): %w; is the rootless daemon running, and can the filter's user open the daemon's socket (the socket's group is the usual cause: look at the filter's log)", s.DockerHost, err)
 		}
+		if err == nil && s.DockerUIDMap != "" { // D256: the map the operator stated is judged at the start, in `config check` and here, before anything runs
+			if _, merr := docker.StatedUIDMap(s.DockerUIDMap, s.DockerDaemonUID); merr != nil {
+				return 0, fmt.Errorf("workspace.docker.uid_map: %v (the lines of the daemon's /proc/<pid>/uid_map joined by ';', and one of them maps id 0 to workspace.docker.daemon_uid)", merr)
+			}
+		}
 		if err == nil && volume {
 			daemon = docker.VolumeDaemonUID // DOCKER-1b: the daemon is root's; the plane's lists name a uid that is nobody's
 		}
@@ -295,6 +300,14 @@ func volumeModeOf(s workspace.Settings) *docker.VolumeMode {
 func uidMapFor(d workspaceDeps, s workspace.Settings, bridgeUID uint32) docker.UIDMapSource {
 	if s.DockerStateVolume != "" {
 		return docker.VolumeUIDMap(bridgeUID)
+	}
+	if s.DockerUIDMap != "" { // D256: Cirak in a container cannot read the daemon's /proc/<pid>/uid_map; the operator's statement is used, and proved by the first workspace
+		if src, err := docker.StatedUIDMap(s.DockerUIDMap, s.DockerDaemonUID); err == nil {
+			return src
+		}
+		return func(string, uint32) ([]docker.IDRange, error) {
+			return nil, errors.New("workspace.docker.uid_map is not usable")
+		}
 	}
 	return uidMapOf(d)
 }

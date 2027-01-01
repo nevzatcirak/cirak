@@ -170,6 +170,8 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 				} else {
 					_, _ = so.Write([]byte("app 1.0\n"))
 				}
+			} else if len(cmd) == 3 && cmd[0] == "/bin/sh" && cmd[1] == "-c" && strings.HasPrefix(cmd[2], ": > /work/.cirak-uid-proof-") { // D256: the proof of a stated uid map (the host file is the test's FS)
+				code = 0
 			} else if len(cmd) == 0 || cmd[0] != d.P.WrapperPath {
 				code = 126
 			} else if len(cmd) == 2 && cmd[1] == "version" && d.AppExitOf(cmd[0]) != 0 { // VP1: the wrapper itself that cannot run
