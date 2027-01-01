@@ -119,7 +119,9 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   case " $* " in
   *" workspace apps build "*) out=""; prev=""; tag=""; for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/out) out="${a%:/out}";; esac; [ "$prev" = --from-release ] && tag="$a"; prev="$a"; done
     [ -f "`+f.bin+`/state.buildfails" ] && { echo "refusing unsigned parts" >&2; exit 1; }
-    mkdir -p "$out/apps/bin"; echo "run $tag" > "$out/apps/bin/cirak-ws-run"; echo "agent $tag" > "$out/apps/bin/cirak-ws-agent"; chmod 755 "$out/apps/bin/"*
+    mkdir -p "$out/apps/bin"; echo "run $tag" > "$out/apps/bin/cirak-ws-run"; echo "agent $tag" > "$out/apps/bin/cirak-ws-agent"
+    case " $* " in *" --claude /in/claude "*) cp "$(for a in "$@"; do case "$a" in *:/in/claude:ro) echo "${a%:/in/claude:ro}";; esac; done)" "$out/apps/bin/claude";; esac
+    chmod 755 "$out/apps/bin/"*
     echo "made $out/apps for amd64"; echo "apps.volume pin:"; echo "sha256:$(sum "$out/apps")";;
   *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;

@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -63,6 +64,8 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	appsDir := fs.String("apps-dir", "", "workspace.apps_dir, the directory of Cirak's parts that `cirak workspace apps build` made, outside --state-dir (with --with-workspaces; empty: none)")
 	egressImage := fs.String("egress-proxy-image", "", "workspace.egress_proxy_image, the image of the egress proxy pinned by digest (name@sha256:<64 hex>; with --with-workspaces): a template whose harness calls a model cannot be served without it")
 	defaultTemplate := fs.String("default-template", "", "workspace.default_template, the template a cloned project's workspace is made from (with --with-workspaces; a name in the templates file): without it Chat's binding of a project is refused")
+	claudeVersion := fs.String("claude-version", "", "harness.claude.versions, the ONE version of the person's own Claude Code that is in the parts (with --with-workspaces and --apps-dir; empty: the adapter stays off): the adapter then runs in single_user mode with harness.claude.command <apps-dir>/bin/claude; Cirak holds no Claude login or token")
+	claudeHome := fs.String("claude-home", "/var/lib/cirak", "harness.claude.home: the home directory of the Bridge's user in the image (with --claude-version)")
 	dockerHost := fs.String("docker-host", "", "workspace.docker.host, the filter's socket (with --with-workspaces)")
 	daemonUID := fs.Uint("daemon-uid", 0, "workspace.docker.daemon_uid, the uid of the Docker daemon behind the filter (with --with-workspaces; D189: yours to say, never the filter's)")
 	withConsole := fs.Bool("with-console", false, "also write the console part: the dashboard socket, the console's address, certificate, sockets, host, identity and the password sign-in directory (D188), and the gate's secret file")
@@ -115,6 +118,16 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 			return fail("--apps-dir must be an absolute, clean path")
 		case p == *stateDir || strings.HasPrefix(p, *stateDir+"/") || strings.HasPrefix(*stateDir, p+"/"):
 			return fail("--apps-dir must be outside --state-dir (the Bridge refuses a parts directory inside the state tree, or above it): build the parts in a directory of their own")
+		}
+	}
+	if *claudeVersion != "" { // TRIAL-FIX-6 (#3122): the pin is one plain version, and the adapter needs the parts it runs from
+		switch {
+		case !*withWS || *appsDir == "":
+			return fail("--claude-version needs --with-workspaces and --apps-dir: the Claude Code of the person is in the parts")
+		case !claudeVersionRe.MatchString(*claudeVersion):
+			return fail("--claude-version must be one version such as 2.1.4 (what `claude --version` says first)")
+		case !filepath.IsAbs(*claudeHome) || filepath.Clean(*claudeHome) != *claudeHome || *claudeHome == "/":
+			return fail("--claude-home must be an absolute, clean path")
 		}
 	}
 	if fs.NArg() != 0 {
@@ -229,6 +242,9 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 			ws["default_template"] = *defaultTemplate
 		}
 		m["workspace"] = ws
+		if *claudeVersion != "" { // TRIAL-FIX-6 (#3122): the adapter is on, in single_user mode, with the command and the pin where the parts are; no login or token is written
+			m["harness"] = map[string]any{"claude": map[string]any{"mode": claudeModeSingleUser, "command": filepath.Join(*appsDir, "bin", "claude"), "versions": *claudeVersion, "home": *claudeHome}}
+		}
 	}
 	cp.addTo(m, *withWS)
 	cfg, err := json.MarshalIndent(m, "", "  ")
@@ -549,6 +565,9 @@ func (p consoleProjectsParts) dirs() []string {
 }
 
 // flagGiven says the flag was named on the command line (an empty value counts: it is then refused, not taken for "not given").
+// claudeVersionRe is the pin of the person's Claude Code: one plain version, the first word `claude --version` says.
+var claudeVersionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
 func flagGiven(fs *flag.FlagSet, name string) bool {
 	given := false
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
@@ -590,6 +609,11 @@ func setAppsDir(cfgPath, dir string, stdout io.Writer, fail func(string, ...any)
 		return fail("--set-apps-dir: the configuration has no workspace part")
 	}
 	ws["apps_dir"] = dir
+	if h, ok := m["harness"].(map[string]any); ok { // TRIAL-FIX-6: the command of the adapter is in the parts: it follows them
+		if c, ok := h["claude"].(map[string]any); ok && c["command"] != nil {
+			c["command"] = filepath.Join(dir, "bin", "claude")
+		}
+	}
 	out, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fail("%v", err)

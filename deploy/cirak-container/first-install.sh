@@ -3,7 +3,7 @@
 #
 # The way with workspaces as ONE script, for a Debian or Ubuntu host with Docker Engine 26 or later and `docker compose`. It prepares what the README's three commands leave to you when you want
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
-# Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING (only with --add-docker-apt-source: Docker's apt key, as data, see below) and runs no downloaded text: you have the compose files and this script from the
+# Cirak's parts for the agents (the wrapper and the agent; Claude Code only as YOUR OWN copy, see --claude-binary), and then it starts the two compose files. This script downloads NOTHING (only with --add-docker-apt-source: Docker's apt key, as data, see below) and runs no downloaded text: you have the compose files and this script from the
 # repository already, and you can read it first. The one thing that is fetched is the parts: the PINNED Bridge image you name runs `cirak workspace apps build --without-claude` for ITS OWN release (the tag
 # its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature). An image
 # that is built from source says no release: `--parts-release v...` names the release whose parts are fetched then (a person's trial; the parts of another release than the image's are the person's word).
@@ -11,6 +11,8 @@
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
 #   (and --egress-proxy-image NAME@sha256:...: the egress proxy's image, which every workspace needs: the repository's deploy/cirak-egress-proxy, built and pushed by you)
 #   bash first-install.sh undo
+#   --claude-binary FILE --claude-version X.Y.Z   (your OWN copy of Claude Code and the version it says: `FILE --version`. Cirak never brings Claude Code and never holds a Claude login or token. The copy goes into the parts
+#                              as bin/claude, the template asks for it, and the Bridge's Claude Code adapter is switched on in single_user mode with that command and pin; without the two the adapter stays off)
 #   --add-docker-apt-source    (only when apt has no package docker-ce-rootless-extras: adds Docker's official apt source, the key and one file, as docs.docker.com describes; `undo` removes them)
 #   bash first-install.sh upgrade --image NEWNAME@sha256:...      (a new Bridge image: its parts are built for ITS release, the template, .env and the configuration follow, the stack is started again)
 #
@@ -28,6 +30,7 @@ DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
 INSECURE="" # --insecure-registry HOST:PORT: a registry of the person's own that the rootless daemon may reach over plain http (a trial's, on the runner)
+CLAUDEBIN="" CLAUDEVER="" # --claude-binary / --claude-version: the person's own Claude Code (TRIAL-FIX-6, #3122); both or none
 PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" EGRESS="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
@@ -67,6 +70,8 @@ while [ $# -gt 0 ]; do
 	--data) DATA="$2"; shift ;;
 	--apps) APPS="$2"; shift ;;
 	--parts-release) PARTSREL="$2"; shift ;;
+	--claude-binary) CLAUDEBIN="$2"; shift ;;
+	--claude-version) CLAUDEVER="$2"; shift ;;
 	--insecure-registry) INSECURE="$2"; shift ;;
 	--add-docker-apt-source) ADDSRC=1 ;;
 	--image) IMAGE="$2"; shift ;;
@@ -109,6 +114,14 @@ clean_path --data "$DATA"
 [ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
 clean_path --apps "$APPS"
 [ -z "$INSECURE" ] || valid '^[a-z0-9][a-z0-9.-]{0,60}:[0-9]{2,5}$' "$INSECURE" || die "--insecure-registry must be HOST:PORT (a name or an address, and a port)"
+# TRIAL-FIX-6 (#3122): the person's own Claude Code: both values or none, and a plain file and version, before anything is done
+[ -z "$CLAUDEBIN" ] && [ -z "$CLAUDEVER" ] || { [ -n "$CLAUDEBIN" ] && [ -n "$CLAUDEVER" ] || die "--claude-binary and --claude-version go together (your own copy of Claude Code and the version it says)"; }
+if [ -n "$CLAUDEBIN" ]; then
+	[ "$CMD" != upgrade ] || die "upgrade takes no --claude-binary: the new parts are built with the copy that is in the old ones (bin/claude)"
+	clean_path --claude-binary "$CLAUDEBIN"
+	valid '^[0-9]+\.[0-9]+\.[0-9]+$' "$CLAUDEVER" || die "--claude-version must be one version such as 2.1.4 (the first word of what your copy says for --version)"
+	[ -f "$CLAUDEBIN" ] && [ ! -L "$CLAUDEBIN" ] && [ -r "$CLAUDEBIN" ] || die "--claude-binary $CLAUDEBIN must be a plain readable file (not a link)"
+fi
 [ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
 valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
@@ -195,7 +208,11 @@ image_tag() { # image_tag: the release tag the image says it is (TAG), or the sc
 build_parts() { # build_parts <dir> <root> <record|norecord>: build for the image's tag into a new <dir> (the directory <root> is made when it is not there)
 	local dest="$1" root="$2" rec="$3" built part
 	image_tag
-	docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
+	if [ -n "$CLAUDEBIN" ]; then # TRIAL-FIX-6: the person's own copy goes into the parts (the build reads it from a read-only mount; the pin covers it)
+		docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" -v "$CLAUDEBIN:/in/claude:ro" "$IMAGE" workspace apps build --out /out/apps --claude /in/claude --from-release "$TAG" > "$tmp/build.out"
+	else
+		docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
+	fi
 	read_pin "$tmp/build.out"
 	[ -n "$PIN" ] || die "the build of the parts printed no pin: nothing was installed"
 	built="$PIN"
@@ -210,6 +227,7 @@ build_parts() { # build_parts <dir> <root> <record|norecord>: build for the imag
 	sudo install -d -o 65532 -g 65532 -m 0755 "$part" "$part/bin"
 	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-run" "$part/bin/cirak-ws-run"
 	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-agent" "$part/bin/cirak-ws-agent"
+	if [ -n "$CLAUDEBIN" ]; then sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/claude" "$part/bin/claude"; fi # owned by the Bridge's user, not group or other writable: what its single_user check demands
 	read_installed_pin "$part"
 	if [ "$PIN" != "$built" ]; then die "the parts in $part are not what was built (the pin there is $PIN, the build said $built): remove $part and run this again"; fi
 	sudo mv -- "$part" "$dest"
@@ -335,9 +353,10 @@ if [ "$CMD" = upgrade ]; then
 	if [ "$NEWAPPS" = "$OLDAPPS" ]; then die "the new image is the release the parts already are for ($TAG): $OLDAPPS is that directory; change CIRAK_IMAGE by hand or use the first install"; fi
 	NEED_BUILD=0
 	parts_complete "$NEWAPPS" || NEED_BUILD=1
+	if [ -f "$OLDAPPS/bin/claude" ] && [ ! -L "$OLDAPPS/bin/claude" ]; then CLAUDEBIN="$OLDAPPS/bin/claude"; fi # TRIAL-FIX-6: the person's own copy travels with the parts; the pin in the configuration stays
 	if [ "$NEED_BUILD" = 1 ] && [ -e "$NEWAPPS" ]; then die "$NEWAPPS is there and is not complete (it lacks one of the two programs): this script does not change what it did not finish; remove it and run this again"; fi
 	say "What this script will do (in $DIR) to move to $IMAGE ($TAG):"
-	step "$NEED_BUILD" "build Cirak's parts for $TAG into $NEWAPPS (the pinned new image runs \`cirak workspace apps build --without-claude\`: it verifies the release signature first; Claude Code is NOT in them)" "the parts directory $NEWAPPS"
+	step "$NEED_BUILD" "build Cirak's parts for $TAG into $NEWAPPS (the pinned new image runs \`cirak workspace apps build\`: it verifies the release signature first; $(if [ -n "$CLAUDEBIN" ]; then echo "your own copy of Claude Code, $CLAUDEBIN, goes into them unchanged"; else echo "Claude Code is NOT in them"; fi))" "the parts directory $NEWAPPS"
 	say "  - put the pin of those parts into $DIR/workspaces.json (a copy of the file as it is: workspaces.json.before-upgrade)"
 	say "  - set CIRAK_IMAGE and CIRAK_APPS in $DIR/.env (a copy: .env.before-upgrade)"
 	say "  - set workspace.apps_dir in the configuration to $NEWAPPS (container-init --set-apps-dir, in the config volume)"
@@ -632,6 +651,7 @@ loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED
 sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
 [ -d "$DATA" ] || NEED_TREE=1
 parts_complete "$APPS" || NEED_APPS=1
+if [ "$NEED_APPS" = 0 ] && [ -n "$CLAUDEVER" ] && { [ ! -f "$APPS/bin/claude" ] || [ -L "$APPS/bin/claude" ]; }; then die "$APPS is there and has no bin/claude: this script does not change parts it did not make; give another --apps directory (or none) and run this again"; fi
 if [ "$NEED_APPS" = 1 ] && [ -e "$APPS" ]; then die "$APPS is there and is not complete (it lacks one of the two programs): this script does not change what it did not finish; remove it and run this again"; fi
 [ -e "$DIR/workspaces.json" ] || NEED_TPL=1
 [ -e "$DIR/.env" ] || NEED_ENV=1
@@ -682,7 +702,13 @@ fi
 if [ "$NEED_TPL" = 1 ] && [ "$NEED_APPS" = 0 ]; then
 	say "  - the template names the pin of the EXISTING parts directory $APPS (read by the pinned image: \`cirak workspace apps pin\`); the directory is not changed"
 fi
-step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory $APPSROOT is made if it is not there; owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build --without-claude\` for its own release, which downloads the parts and verifies the signature and checksum first; Claude Code is NOT in them" "the parts directory $APPS"
+step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory $APPSROOT is made if it is not there; owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build\` for its own release, which downloads the parts and verifies the signature and checksum first; $(if [ -n "$CLAUDEBIN" ]; then echo "your own copy of Claude Code, $CLAUDEBIN, is copied into them as bin/claude"; else echo "Claude Code is NOT in them"; fi)" "the parts directory $APPS"
+# TRIAL-FIX-6 (#3122): one plain line on Claude Code: when and how it gets there
+if [ -n "$CLAUDEVER" ]; then
+	say "  - Claude Code: YOUR OWN copy ($CLAUDEBIN, version $CLAUDEVER) is copied into the parts when they are built, the template asks for it (claude_cli), and the Bridge's Claude Code adapter is switched on in single_user mode with that command and pin. Cirak holds no Claude login or token: a session starts a workspace; signing in to Claude there is yours to do and is not built yet (ADR-038 A18)"
+else
+	say "  - Claude Code: NOT set up. Without --claude-binary FILE --claude-version X.Y.Z (your own copy; Cirak never brings it) the Bridge refuses a session for Claude Code (claude_off)"
+fi
 step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
 step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
 say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
@@ -815,7 +841,7 @@ fi
 sudo setfacl -m "u:$DUID:x,g::---" "$DATA" # the group has nothing: the Bridge accepts exactly this list (user, the daemon's --x, group ---, mask --x, other ---); install -m 0710 alone leaves group::--x
 STEP="the templates file $DIR/workspaces.json"
 if [ "$NEED_TPL" = 1 ]; then
-	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$PIN" > "$tmp/workspaces.json"
+	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{%s"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$(if [ -n "$CLAUDEVER" ]; then echo '"claude_cli":true,'; fi)" "$PIN" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	record "file $DIR/workspaces.json"
 fi
@@ -823,10 +849,10 @@ STEP="the file $DIR/.env"
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
-		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" awk '
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" FI_CIRAK_CLAUDE_VERSION="$CLAUDEVER" awk '
 		BEGIN {
 			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
-			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE", unc, " ")
+			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE CIRAK_CLAUDE_VERSION", unc, " ")
 		}
 		{
 			out = $0

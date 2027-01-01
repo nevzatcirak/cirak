@@ -486,6 +486,7 @@ func TestTheTrialWorkflowBuildsForItsOwnRunnerOnly(t *testing.T) {
 		"a push elsewhere":                      {"docker push -q 127.0.0.1:5000/cirak:one", "docker push -q ghcr.io/x/cirak:one"},
 		"a push without its host":               {"docker push -q 127.0.0.1:5000/cirak:two", "docker push -q x/cirak:two"},
 		"a worker push elsewhere":               {"docker push -q 127.0.0.1:5001/cirak-worker:one", "docker push -q registry.example.com/cirak-worker:one"},
+		"an egress proxy push elsewhere":        {"docker push -q 127.0.0.1:5001/cirak-egress-proxy:one", "docker push -q registry.example.com/cirak-egress-proxy:one"},
 		"a worker push to the runner's address": {"docker push -q 127.0.0.1:5001/cirak-worker:one", "docker push -q 10.0.0.1:5001/cirak-worker:one"},
 		"a second trigger":                      {"  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"},
 		"a write right":                         {"  contents: read\n", "  contents: read\n  packages: write\n"},
@@ -525,7 +526,7 @@ func trialProblems(src string) []string {
 	for _, l := range strings.Split(src, "\n") {
 		t := strings.TrimSpace(l)
 		// every push goes through the runner's own loopback: the Bridge image to the first registry, the worker image (TRIAL-D244) to the second, which also listens on the runner's address for the rootless daemon
-		if strings.Contains(l, "docker push") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5000/cirak:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-worker:") {
+		if strings.Contains(l, "docker push") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5000/cirak:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-worker:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-egress-proxy:") { // TRIAL-FIX-6 (#3122): the egress proxy's image (TRIAL-FIX-4, #3106) goes to the same runner-local registry as the worker's
 			out = append(out, fmt.Sprintf("the trial pushes elsewhere: %q", strings.TrimSpace(l)))
 		}
 	}
