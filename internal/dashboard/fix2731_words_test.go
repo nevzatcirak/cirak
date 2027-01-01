@@ -11,11 +11,9 @@ import (
 func TestEveryTurkishPageWithALocalTimeCarriesTheScriptsWords(t *testing.T) {
 	m := fit3Model()
 	m.Rows[0].Workspaces[0].State = "stopped"
-	read := histEntries()
 	pages := map[string]string{
-		"home":    func() string { b, _ := langGet(t, "/", "tr", operatorHeader, "ada"); return b }(),
-		"agent":   turkishGet(t, NewHandlerOptions(&fakeSource{}, nil, Options{Projects: fakeProjectPages{m: m}, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/popper"),
-		"history": histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "tr"),
+		"home":  func() string { b, _ := langGet(t, "/", "tr", operatorHeader, "ada"); return b }(),
+		"agent": turkishGet(t, NewHandlerOptions(&fakeSource{}, nil, Options{Projects: fakeProjectPages{m: m}, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/popper"),
 	}
 	for name, b := range pages {
 		if !strings.Contains(b, `data-loc="`) && !strings.Contains(b, `data-utc-day=`) {
@@ -28,11 +26,6 @@ func TestEveryTurkishPageWithALocalTimeCarriesTheScriptsWords(t *testing.T) {
 		if strings.Count(b, `id="i18n-words"`) > 1 {
 			t.Errorf("%s: the words are on the page more than once", name)
 		}
-	}
-	// English pages carry none: the script's own words are the catalogue's English
-	b := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "en")
-	if strings.Contains(b, `id="i18n-words"`) {
-		t.Error("an English page carries the words block")
 	}
 }
 

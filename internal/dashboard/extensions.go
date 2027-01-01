@@ -80,6 +80,7 @@ var extensionsTemplate = template.Must(template.New("ext").Funcs(langFuncs).Pars
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/look.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>

@@ -66,7 +66,7 @@ func TestD34AssetsAreTheStylesheetAndTheScriptTable(t *testing.T) {
 	for _, e := range entries {
 		have = append(have, e.Name())
 	}
-	want := append([]string{"dashboard.css", "dashboard-live.css", "dashboard-sheet.css", "faces", "fonts", "scripts.tsv"}, allScripts...) // dashboard-live.css: the live map's own rules (FIX-3041, #3050) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
+	want := append([]string{"dashboard.css", "dashboard-live.css", "dashboard-sheet.css", "dashboard-layout.css", "dashboard-days.css", "look.css", "faces", "fonts", "scripts.tsv"}, allScripts...) // dashboard-live.css: the live map's own rules (FIX-3041, #3050) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
 	if fonts, err := os.ReadDir("assets/fonts"); err != nil || len(fonts) != 3 || fonts[0].Name() != "OFL.txt" || fonts[1].Name() != "schibsted-grotesk-latin-ext.woff2" || fonts[2].Name() != "schibsted-grotesk-latin.woff2" {
 		t.Errorf("assets/fonts = %v (%v)", fonts, err)
 	}
@@ -111,6 +111,9 @@ func TestD34EachPageLoadsOnlyTheScriptsItNeeds(t *testing.T) {
 	for name, body := range goldenPages(t) {
 		want := []string{"/" + scriptTheme, "/" + scriptCore} // theme.js is blocking in the head, the scripts of the body follow
 		switch {
+		case strings.Contains(body, `class="hist-top"`): // LAYOUT-5: the History is days of rows and a few links: it has no script but the theme
+			want = []string{"/" + scriptTheme}
+			seen["core only"]++
 		case strings.Contains(body, `data-poll="list"`):
 			want = append(want, "/"+scriptList)
 			seen["list"]++

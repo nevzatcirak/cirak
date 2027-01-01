@@ -50,10 +50,8 @@ type agentPageView struct {
 	Facts           []archFact
 	WorkIs          string
 	WorkspaceHref   string
-	// LIVE-3 (#3003, D245): Tools is the line under the job, tool, model and machine, each only when known (the model the run really used, never a guess); Live says the page carries the
-	// agent's own live map (its main view, not the Changes tab), which the script fills and shows.
-	Tools string
-	Live  bool
+	// Live says the page carries the agent's own live map (its main view, not the Changes tab), which the script fills and shows.
+	Live bool
 }
 
 // liveToolName is how a tool of the live answer is written for a person.
@@ -64,24 +62,26 @@ func liveToolName(tool string) string {
 	return ""
 }
 
-// agentTools is the line of tool, model and machine (README of docs/design/console-v4/live: under the job on the agent's own page, not on the map), from the same answer as the live view's.
-func agentTools(lv liveAgent) string {
-	var out []string
-	for _, s := range []string{liveToolName(lv.Tool), lv.Model, lv.Machine} {
-		if s != "" {
-			out = append(out, s)
+// agentToolFacts are the rows of tool, model and machine (LAYOUT-5, D254: rows of the facts, no line above the map), from the same answer as the live view's; one that is not known has no row.
+func agentToolFacts(l i18n.Lang, lv liveAgent) []archFact {
+	var out []archFact
+	for _, f := range []struct{ key, v string }{{"agent.fact.tool", liveToolName(lv.Tool)}, {"agent.fact.model", lv.Model}, {"agent.fact.machine", lv.Machine}} {
+		if f.v != "" {
+			out = append(out, archFact{l.T(f.key), f.v})
 		}
 	}
-	return strings.Join(out, " · ")
+	return out
 }
 
 // agentFacts are the facts at the right of the wide page (AGENT-WIDE item 1): state, branch, time worked and cost; a fact that is not known is not shown (the model is not known to the console, so
 // it has no row).
-func agentFacts(l i18n.Lang, v *agentPageView, branch string) []archFact {
+func agentFacts(l i18n.Lang, v *agentPageView, branch string, lv liveAgent) []archFact {
 	f := []archFact{{l.T("agent.fact.state"), v.State}}
 	if v.LastRan != "" {
 		f = append(f, archFact{l.T("agent.lastRan"), v.LastRan})
 	}
+	f = append(f, agentToolFacts(l, lv)...)
+	f = append(f, archFact{l.T("agent.row.project"), v.Project}, archFact{l.T("agent.row.workspace"), v.Workspace})
 	if b := strings.TrimSpace(branch); b != "" && len(b) <= 255 && !strings.ContainsAny(b, " \t\n\r") {
 		f = append(f, archFact{l.T("agent.fact.branch"), b})
 	}
@@ -218,8 +218,7 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				default:
 					v.State = l.T("agent.noRun", idleWord(l, w.State))
 				}
-				v.Facts = agentFacts(l, v, a.Branch)
-				v.Tools, v.Live = agentTools(d.liveAgentOf(ctx, project, w, a)), v.Tab == ""
+				v.Facts, v.Live = agentFacts(l, v, a.Branch, d.liveAgentOf(ctx, project, w, a)), v.Tab == ""
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
 					views[0].WID = w.ID

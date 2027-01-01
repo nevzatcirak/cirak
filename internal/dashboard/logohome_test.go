@@ -86,7 +86,7 @@ func TestTheBrandLinkHasA44PixelTargetAndLooksAsTheWordDid(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string(b)
-	for _, want := range []string{"a.brand, a.brand:hover, a.brand:focus-visible { color: inherit; text-decoration: none; }", "a.brand { padding-block: var(--space-3); }", "body:has(.home) .brand { display: inline; }", "  .brand { display: inline; margin-inline-end: 28px;"} {
+	for _, want := range []string{"a.brand { color: inherit; text-decoration: none; }", "a.brand { padding-block: var(--space-3); }", "body:has(.home) .brand { display: inline; }", "  .brand { display: inline; margin-inline-end: 28px;"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %q", want)
 		}

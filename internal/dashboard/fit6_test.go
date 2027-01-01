@@ -3,7 +3,6 @@ package dashboard
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 // CONSOLE-FIT-6 (D190): the last differences to the approved screens: the agent's page (the workspace, one block at the top, the buttons at the foot, the person's own words),
@@ -106,84 +105,5 @@ func TestFit6SettingsSaysTheProviderAndHasNoFootLink(t *testing.T) {
 	}
 }
 
-func TestFit6TheWaitSaysWhatItWaitsFor(t *testing.T) {
-	_, body := settingsGet(t, fitHandler(), "/history")
-	if !strings.Contains(body, `<text class="hseg-words" visibility="hidden" x="6" y="50%">Pull request, waits for you</text>`) {
-		t.Error("Hopper's wait does not say it waits for a pull request")
-	}
-	// without the request the wait that goes on is a permission's
-	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
-	pm := fitProjects(now)
-	pm.Merges = nil
-	h := NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
-		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
-	_, body = settingsGet(t, h, "/history")
-	if !strings.Contains(body, `<text class="hseg-words" visibility="hidden" x="6" y="50%">Asks for a permission</text>`) || strings.Contains(withoutFrame(body), "Pull request") {
-		t.Error("a wait without a request names a pull request")
-	}
-	// a request that was declined does not wait
-	pm = fitProjects(now)
-	pm.Merges[0].State = "declined"
-	h = NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
-		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
-	if _, body = settingsGet(t, h, "/history"); strings.Contains(withoutFrame(body), "Pull request") {
-		t.Error("a declined request still waits on the bar")
-	}
-	// a wait that ended is not the request that waits now
-	r := fitHistory(now)
-	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 29, hh, mm, 0, 0, time.UTC) }
-	r.Entries = []HistoryEntry{{T: at(19, 0), Session: "claudecode:ses_hopper", Title: "Found it", State: "running"}, {T: at(19, 20), Session: "claudecode:ses_hopper", Title: "Found it", State: "waiting_for_permission"},
-		{T: at(19, 50), Session: "claudecode:ses_hopper", Title: "Found it", State: "running"}}
-	h = NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: r}, Projects: fakeProjectPages{m: fitProjects(now)},
-		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
-	if _, body = settingsGet(t, h, "/history"); strings.Contains(withoutFrame(body), "Pull request") || !strings.Contains(body, ">Asked for a permission</text>") {
-		t.Error("a wait that ended names the request that waits now")
-	}
-}
-
-func TestFit6TheHistoryTitleHasItsButtonsAndTheListItsWidth(t *testing.T) {
-	_, body := settingsGet(t, fitHandler(), "/history")
-	if !strings.Contains(body, `<div class="hist-top"><h1 id="h-main">Tuesday</h1>
-<p class="hist-days">`) {
-		t.Error("the buttons are not beside the title")
-	}
-	css := mustAsset(t, "assets/dashboard.css")
-	for _, want := range []string{".hevents { list-style: none; margin: 28px 0 0; padding: 0; max-width: 47.5rem; }", ".hist-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;"} {
-		if !strings.Contains(css, want) {
-			t.Errorf("dashboard.css lacks %s", want)
-		}
-	}
-}
-
 // FIT-FINAL (R2559-C P2-1): the key of a waiting request on History is project, workspace and agent. A request that waits in ANOTHER project, for a workspace and an agent with the same
 // names, never makes this agent's bar say "Pull request, waits for you" (the probe of the review, as a test).
-func TestFitFinalARequestOfAnotherProjectNeverLightsABar(t *testing.T) {
-	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
-	hist := func(project string) string {
-		pm := fitProjects(now)
-		pm.Merges[0].Project = project
-		h := NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
-			AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
-		_, body := settingsGet(t, h, "/history")
-		return body
-	}
-	if !strings.Contains(hist("cirak"), "Pull request, waits for you") {
-		t.Fatal("the request of this very project does not light the bar")
-	}
-	if b := hist("some-other-project"); strings.Contains(withoutFrame(b), "Pull request") {
-		t.Error("a request of another project, same workspace and agent names, lit a bar")
-	}
-}
-
-// withoutFrame is a page without the list of agents at its left (AGENT-WIDE): an agent's job title there may say anything.
-func withoutFrame(b string) string {
-	i := strings.Index(b, `<nav class="anav"`)
-	if i < 0 {
-		return b
-	}
-	j := strings.Index(b[i:], "</nav>")
-	if j < 0 {
-		return b
-	}
-	return b[:i] + b[i+j+len("</nav>"):]
-}

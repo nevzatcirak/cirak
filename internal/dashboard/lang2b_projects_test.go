@@ -54,11 +54,11 @@ func TestProjectsListInTurkish(t *testing.T) {
 	if mainLangEN.MatchString(b) {
 		t.Error("the converted Projects list still says its words are English")
 	}
-	wantAll(t, "the Turkish Projects list", b, "<title>Projeler - Cirak</title>", `<h1 id="h-main">Projeler</h1>`, "2 çalışma alanı, 3 ajan", "Henüz çalışma alanı yok")
-	wantNone(t, "the Turkish Projects list", b, ">Projects<", "workspaces", "No workspace yet")
+	wantAll(t, "the Turkish Projects list", b, "<title>Projeler - Cirak</title>", `<h1 id="h-main">Projeler</h1>`, "Uyuyor, iş gelince açılır")
+	wantNone(t, "the Turkish Projects list", b, ">Projects<", "workspaces", "No workspace yet", "Asleep")
 	m := s3Model()
 	m.Rows[1].State = "clone_failed"
-	if b := projectsTR(t, m, "/projects"); !strings.Contains(b, "Klonlama başarısız oldu · ") {
+	if b := projectsTR(t, m, "/projects"); !strings.Contains(b, "Klonlama başarısız oldu") {
 		t.Error("a project's state is not Turkish")
 	}
 	empty := projectsTR(t, ProjectPagesModel{}, "/projects")
@@ -77,7 +77,7 @@ func TestAProjectInTurkish(t *testing.T) {
 		"· bu proje için ayarlandı", "· şablondan", "en çok 12288 MiB olabilir (workspace.host_memory_mib)", "<legend>Sınırları değiştirin</legend>", "Sınırları kaydet", "Bu projenin her çalışma alanının sınırları")
 	wantNone(t, "the Turkish project page", b, ">Working<", ">Idle<", "Nothing is lost", "Change the limits", " of 8 GB", "workspaces,")
 	m.Rows[0].Workspaces[1].IdleStopMinutes = 0
-	wantAll(t, "the Turkish stopped workspace", projectsTR(t, m, "/projects/api"), "Hiçbir şey kaybolmadı; bir ajandan içinde çalışması istendiğinde yeniden başlar.")
+	wantAll(t, "the Turkish stopped workspace", projectsTR(t, m, "/projects/api"), "Hiçbir şey kaybolmadı; bir ajana içinde çalışması söylendiğinde yeniden başlar.")
 }
 
 func TestAnAgentAndItsChangesTabInTurkish(t *testing.T) {
@@ -88,7 +88,7 @@ func TestAnAgentAndItsChangesTabInTurkish(t *testing.T) {
 	if mainLangEN.MatchString(did) {
 		t.Error("the converted agent page still says its words are English")
 	}
-	wantAll(t, "the Turkish agent page", did, `<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`, ">Ne yaptı, ", " adım<", `<span class="sname">Değişiklikler</span><span class="sval">`, " dosya</span></a>", "6 dosya okudu", "refusal.go değiştirdi", "çalıştırdı")
+	wantAll(t, "the Turkish agent page", did, `<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`, ">Ne yaptı, ", " adım<", `">Değişiklikler</a></dt>`, " dosya</dd>", "6 dosya okudu", "refusal.go değiştirdi", "çalıştırdı")
 	wantAll(t, "the Turkish agent page's buttons", did, `>Çalışma alanını durdur</button>`, `hidden>Yine de durdur</button>`)
 	wantNone(t, "the Turkish agent page", did, "Back to home", "What it did", "Read 6 files", "Changed ", ">Stop<", "Stop anyway")
 	tab := turkishGet(t, h, "/projects/login-keycloak/main/kindi?tab=changes")

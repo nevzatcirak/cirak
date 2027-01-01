@@ -86,7 +86,7 @@ func TestAnAnswerOrChangedFilesAloneAreWorkAndARunningAgentIsNotNew(t *testing.T
 	for name, c := range map[string]struct {
 		m    TranscriptModel
 		want string
-	}{"an answer alone": {answer, "Nothing needed a change."}, "changed files alone": {files, "1 file</span>"}} {
+	}{"an answer alone": {answer, "Nothing needed a change."}, "changed files alone": {files, "<dd>1 file</dd>"}} {
 		b := whyPage(t, &trSource{fakeSource: &fakeSource{rows: listedKindi()}, model: c.m})
 		wantAll(t, name, b, c.want)
 		wantNone(t, name, b, "agent-quiet", "left nothing")

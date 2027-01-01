@@ -221,6 +221,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>{{with .Words}}
 <script type="application/json" id="pub-words">{{.}}</script>{{end}}
+<link rel="stylesheet" href="/look.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t $.Lang "frame.skip"}}</a>
