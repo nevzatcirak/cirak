@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"time"
+	"unicode"
 
 	"github.com/nevzatcirak/cirak/internal/steps"
 )
@@ -152,6 +153,7 @@ func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorksp
 	} else {
 		v.ShortJob = ws.Name
 	}
+	v.Model = cleanLiveModel(a.ModelRanShort) // the record's word for the last run; a live view of a run that names its model takes over below
 	for _, k := range steps.Kinds {
 		v.Counts[string(k)] = 0
 	}
@@ -162,7 +164,10 @@ func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorksp
 	if !ok {
 		return v
 	}
-	v.Model, v.TestsFailed = s.Model, s.TestsFailed
+	if s.Model != "" {
+		v.Model = s.Model
+	}
+	v.TestsFailed = s.TestsFailed
 	for k, n := range s.Counts {
 		if _, known := v.Counts[string(k)]; known {
 			v.Counts[string(k)] = n
@@ -208,4 +213,17 @@ func (d *dash) waitingSessions(ctx context.Context) map[string]bool {
 		}
 	}
 	return out
+}
+
+// cleanLiveModel is the short model word as it may go out: one line of at most 40 characters, no control or format character; anything else is "".
+func cleanLiveModel(s string) string {
+	if s == "" || len([]rune(s)) > 40 {
+		return ""
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ' ' && r != '.' {
+			return ""
+		}
+	}
+	return s
 }

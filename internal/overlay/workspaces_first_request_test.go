@@ -264,3 +264,68 @@ func TestFormatCharactersAreNotKeptAsAFirstRequest(t *testing.T) {
 		}
 	}
 }
+
+// MODEL-PER-AGENT-2: the record keeps the model an agent was asked to use and the model its last run really used; the Bridge's writes only, replaced each time, bounded and closed in shape,
+// kept by a Put, gone with ForgetAgent and with a removed workspace, and absent keys leave every earlier file as it was.
+func TestTheRecordKeepsTheAskedAndTheRanModelOfAnAgent(t *testing.T) {
+	dir := newDir(t)
+	s, err := Open(dir, clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	rec := boundRec(wsA)
+	if err := s.PutWorkspace(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	raw0, _ := os.ReadFile(filepath.Join(dir, WorkspacesFileName))
+	if strings.Contains(string(raw0), "agent_models") || strings.Contains(string(raw0), "ran_models") {
+		t.Fatalf("keys without a model:\n%s", raw0)
+	}
+	if err := s.SetAgentModel(ctx, wsA, "popper", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentModel(ctx, wsA, "popper", "sonnet"); err != nil { // replaced
+		t.Fatal(err)
+	}
+	if err := s.SetRanModel(ctx, wsA, "popper", "claude-sonnet-4-5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentModel(ctx, wsA, "kindi", "haiku"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutWorkspace(ctx, rec); err != nil { // a Put that carries none keeps them
+		t.Fatal(err)
+	}
+	recs, _ := s.WorkspaceRecords()
+	if got := recs[0]; got.AgentModels["popper"] != "sonnet" || got.RanModels["popper"] != "claude-sonnet-4-5" || got.AgentModels["kindi"] != "haiku" || got.RanModels["kindi"] != "" {
+		t.Fatalf("record: %+v %+v", got.AgentModels, got.RanModels)
+	}
+	for _, bad := range []string{"", "has space", "a\nb", "../x", "x\u202ey", strings.Repeat("m", 81)} {
+		if err := s.SetAgentModel(ctx, wsA, "popper", bad); err == nil {
+			t.Errorf("%q kept as a model", bad)
+		}
+	}
+	if err := s.SetRanModel(ctx, wsA, "../x", "opus"); err == nil {
+		t.Error("a bad agent name")
+	}
+	if err := s.ForgetAgent(ctx, wsA, "popper"); err != nil {
+		t.Fatal(err)
+	}
+	recs, _ = s.WorkspaceRecords()
+	if recs[0].AgentModels["popper"] != "" || recs[0].RanModels["popper"] != "" || recs[0].AgentModels["kindi"] != "haiku" {
+		t.Fatalf("after forgetting popper: %+v %+v", recs[0].AgentModels, recs[0].RanModels)
+	}
+	rec.State = "deleted"
+	if err := s.PutWorkspace(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRanModel(ctx, wsA, "kindi", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, WorkspacesFileName))
+	if strings.Contains(string(raw), "haiku") || strings.Contains(string(raw), "agent_models") || strings.Contains(string(raw), "ran_models") {
+		t.Errorf("a removed workspace keeps or takes a model:\n%s", raw)
+	}
+}
