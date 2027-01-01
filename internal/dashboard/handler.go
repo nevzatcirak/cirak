@@ -222,6 +222,8 @@ type Options struct {
 	// Live (LIVE-1, #3001) gives /api/state/live the steps of an agent; nil: the agents are listed with no steps. LiveMachine is the name of the machine this Bridge runs on, given out with each agent.
 	Live        LiveSource
 	LiveMachine string
+	// LiveOpenCode (OPENCODE-LIVE, #3089, D250) gives the steps of an OpenCode session whose run Cirak started; nil: no OpenCode row on the live map.
+	LiveOpenCode SessionLiveSource
 	// History is the read-only reader of the History store (CONSOLE-S5, ADR-045). Nil: /history says the History is not kept. It carries no write method.
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
