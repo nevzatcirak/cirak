@@ -163,3 +163,27 @@ func TestArchiveRemainsSaysYesOnADoubtAndOnlyForTheSamePair(t *testing.T) {
 		t.Error("an unreadable list must say yes")
 	}
 }
+
+// #3072: ARCHIVES-ALL deletes more kinds. Only an agent's archive names an agent; a workspace's or a project's export forgets nothing and asks the store nothing.
+func TestOnlyAnAgentsArchiveForgetsAFirstRequest(t *testing.T) {
+	st := k8sSeedStore(t)
+	ctx := context.Background()
+	if _, err := st.RecordFirstRequest(ctx, k8sWS, "popper", "job of popper"); err != nil {
+		t.Fatal(err)
+	}
+	forget := forgetAfterArchiveDelete(st, func(string, string) bool { return false })
+	for _, a := range []archives.Archive{
+		{ID: "abcdef012345", Kind: archives.KindWorkspace, Workspace: k8sWS},
+		{ID: "abcdef012346", Kind: archives.KindProject, Project: "portal"},
+		{ID: "abcdef012347", Kind: archives.KindWorkspace, Workspace: k8sWS, Agent: "popper"}, // even one that names an agent by mistake
+	} {
+		forget(a)
+		if recs, _ := st.WorkspaceRecords(); recs[0].FirstRequests["popper"] == "" {
+			t.Fatalf("a %s archive forgot the text", a.Kind)
+		}
+	}
+	forget(archives.Archive{ID: "abcdef012348", Kind: archives.KindAgent, Workspace: k8sWS, Agent: "popper"})
+	if recs, _ := st.WorkspaceRecords(); recs[0].FirstRequests["popper"] != "" {
+		t.Fatal("an agent's archive did not forget")
+	}
+}
