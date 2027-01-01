@@ -274,7 +274,7 @@ func TestStateHeadHasHeadersAndNoBody(t *testing.T) {
 }
 
 func TestNewRoutesAreGetAndHeadOnly(t *testing.T) {
-	want := map[string]bool{"/": false, "/session/": false, "/api/state": false, "/api/state/session/": false, "/api/session/": false, "/audit": false, "/api/audit": false, "/dashboard.css": false, "/dashboard-live.css": false, "/fonts/schibsted-grotesk-latin.woff2": false, "/fonts/schibsted-grotesk-latin-ext.woff2": false, "/fonts/OFL.txt": false,
+	want := map[string]bool{"/": false, "/session/": false, "/api/state": false, "/api/state/session/": false, "/api/session/": false, "/audit": false, "/api/audit": false, "/dashboard.css": false, "/dashboard-sheet.css": false, "/dashboard-live.css": false, "/fonts/schibsted-grotesk-latin.woff2": false, "/fonts/schibsted-grotesk-latin-ext.woff2": false, "/fonts/OFL.txt": false,
 		"/settings": false, "/account": false, "/settings/keys": false, "/settings/work": false, "/settings/publishing": false, "/settings/publishing/key": false, "/settings/publishing/readkey": false, "/settings/publishing/on": false, "/settings/publishing/public": false, "/workers/": false, "/workspaces": false, "/workspaces/": false, "/projects": false, "/projects/": false, "/signin": false, "/machines": false, "/machines/": false, "/profiles": false, "/profiles/": false,
 		"/sessions": false, "/history": false, "/archived": false, "/archived/": false, "/executions": false, "/catalog": false, "/health": false, "/api/state/executions": false, "/api/state/catalog": false, "/api/state/live": false, "/api/state/health": false, "/api/state/overview": false}
 	for _, name := range ScriptNames() { // ONE-LIST: the scripts are the table's (assets/scripts.tsv), not a list here
@@ -317,7 +317,7 @@ func TestPollingScriptIsSafeAndUsesTheDocumentedIntervals(t *testing.T) {
 	var all strings.Builder
 	for _, name := range allScripts {
 		js := read(name)
-		if !scriptMayWrite(name) {
+		if !scriptMayWrite(name) && name != scriptSheet { // LAYOUT-1 (#3088): the sheet GETs the page of the link it opens, once (DQ-3088-1); the core stays the one site of the polling
 			all.WriteString(js) // the one request site of the polling scripts is counted without the two writing scripts' own POST
 		}
 		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "importScripts", "sessionStorage", "document.cookie", "http://", "https://", "'POST'", "'PUT'", "'PATCH'", "'DELETE'", `"POST"`, "srcdoc", "javascript:"} {

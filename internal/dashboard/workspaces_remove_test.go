@@ -29,7 +29,7 @@ func removeSrc(on bool) *removeWorkspaces {
 	return &removeWorkspaces{fakeWorkspaces: &fakeWorkspaces{model: wsModel()}, on: on}
 }
 
-var removeButtonRe = regexp.MustCompile(`<button class="btn" type="button" id="ws-remove" data-ws="(ws_[a-z2-7]{26})" disabled>Remove workspace</button>`)
+var removeButtonRe = regexp.MustCompile(`<button class="btn btn--danger" type="button" id="ws-remove" data-ws="(ws_[a-z2-7]{26})" disabled>Remove workspace</button>`)
 
 func TestThePageOfAWorkspaceShowsWhatARemovalKeepsAndLosesAndAFieldForTheID(t *testing.T) {
 	body := wsGet(t, removeSrc(true), "/workspaces/"+wsB).Body.String()

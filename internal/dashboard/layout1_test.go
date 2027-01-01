@@ -1,0 +1,137 @@
+package dashboard
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
+)
+
+// LAYOUT-1 (#3088, D248): buttons and the sheet.
+
+func TestTheButtonsAreFortyFourPixelsHighWithTheCornerOfTheFieldsAndARedRemove(t *testing.T) {
+	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
+	rules := map[string]string{}
+	for _, r := range flatRules(css) {
+		rules[r.Sel] = r.Body
+	}
+	if !strings.Contains(rules[".btn"], "min-height: var(--hit)") || !strings.Contains(rules[".btn"], "border-radius: var(--space-2)") {
+		t.Errorf(".btn: %s", rules[".btn"])
+	}
+	if !regexp.MustCompile(`--hit:\s*44px`).MatchString(css) || !regexp.MustCompile(`--space-2:\s*8px`).MatchString(css) {
+		t.Error("--hit is not 44 px or --space-2 is not 8 px")
+	}
+	if !strings.Contains(rules[".btn--danger"], "color: var(--error)") || !strings.Contains(rules[".btn--plain, .btn--danger"], "background: none") {
+		t.Errorf("red text for removing: %q / %q", rules[".btn--danger"], rules[".btn--plain, .btn--danger"])
+	}
+	if !strings.Contains(rules[".btn:active"], "border-color: var(--primary)") || !strings.Contains(rules[".btn--primary:active"], "var(--primary-active)") {
+		t.Error("the pressed state is not clear")
+	}
+	if !strings.Contains(rules[".btn--primary"], "background: var(--primary)") {
+		t.Error("the filled button is not filled")
+	}
+}
+
+func TestAnythingThatTakesSomethingAwayIsRedTextAndNeverTheFilledButton(t *testing.T) {
+	for file, id := range map[string]string{"projects_remove.go": `id="pr-go"`, "workspaces.go": `id="ws-remove"`, "archived.go": `id="arc-delete"`, "projects_publish.go": `id="pub-forget-`, "profiles.go": `data-delete=`} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`<button class="([^"]*)"[^>]*` + regexp.QuoteMeta(id)).FindStringSubmatch(string(b))
+		if m == nil || m[1] != "btn btn--danger" {
+			t.Errorf("%s %s: %v", file, id, m)
+		}
+	}
+}
+
+// a part of a page (a form, a list item, a footer; a section or a details once its forms are taken out, each form being a part of its own) has at most one filled button. The templates are read as
+// text: the branches of one {{if}} ... {{else}} are alternatives, so the most of any one branch is what counts.
+func TestAPartOfAPageHasAtMostOneFilledButton(t *testing.T) {
+	entries, _ := os.ReadDir(".")
+	filled := regexp.MustCompile(`class="[^"]*btn--primary[^"]*"`)
+	form := regexp.MustCompile(`(?s)<form[ >].*?</form>`)
+	most := func(p string) int {
+		n := 0
+		for _, branch := range strings.Split(p, "{{else") {
+			if c := len(filled.FindAllString(branch, -1)); c > n {
+				n = c
+			}
+		}
+		return n
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		b, _ := os.ReadFile(e.Name())
+		for _, m := range regexp.MustCompile("(?s)`[^`]*`").FindAll(b, -1) {
+			for _, tag := range []string{"form", "li", "footer", "section", "details"} {
+				for _, p := range regexp.MustCompile(`(?s)<`+tag+`[ >].*?</`+tag+`>`).FindAll(m, -1) {
+					text := string(p)
+					if tag == "section" || tag == "details" {
+						text = form.ReplaceAllString(text, "")
+					}
+					if n := most(text); n > 1 {
+						if len(text) > 120 {
+							text = text[:120]
+						}
+						t.Errorf("%s: %d filled buttons in one <%s>: %s", e.Name(), n, tag, text)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestTheSheetOpensFromTheLinksThatLeadToASmallFormPageAndOnlyThere(t *testing.T) {
+	_, b := getProjects(t, removeModel(), "/projects/cirak")
+	if !strings.Contains(b, `id="pr-link" href="/projects/cirak/remove" data-sheet="Close"`) || !strings.Contains(b, `<script src="/dashboard-sheet.js"></script>`) {
+		t.Error("the project page does not open the removal in the sheet")
+	}
+	if strings.Index(b, `<script src="/dashboard-sheet.js">`) < strings.Index(b, `<script src="/dashboard-projects.js">`) {
+		t.Error("the sheet script stands before the page's own")
+	}
+	m := removeModel()
+	m.RemoveOn = false
+	if _, b = getProjects(t, m, "/projects/cirak"); strings.Contains(b, "dashboard-sheet.js") || strings.Contains(b, "data-sheet") {
+		t.Error("the sheet where there is nothing to open")
+	}
+	_, b = apGet(t, apSource(true), "/projects/api/old-tests/hopper", "")
+	wantAll(t, "the agent's page", b, `href="/projects/api/old-tests/hopper/archive" data-sheet="Close"`, `<script src="/dashboard-sheet.js"></script>`)
+	_, b = getProjects(t, removeModel(), "/projects/cirak/remove")
+	if strings.Contains(b, "dashboard-sheet.js") {
+		t.Error("the page of the form loads the sheet (it is the page the sheet shows)")
+	}
+}
+
+func TestTheSheetHasItsOwnRulesAndSlidesFromTheRightOrUp(t *testing.T) {
+	b, err := os.ReadFile("assets/dashboard-sheet.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	for _, want := range []string{"position: fixed; inset: 0 0 0 auto; width: min(100%, 30rem); height: 100dvh", "::backdrop", "inset: auto 0 0; width: 100%", "max-height: 92dvh", "border-radius: 18px 18px 0 0", "@keyframes sheet-side", "@keyframes sheet-below", "prefers-reduced-motion", "env(safe-area-inset-bottom)"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the sheet's rules lack %q", want)
+		}
+	}
+	if strings.Contains(mustAsset(t, "assets/dashboard.css"), ".sheet") {
+		t.Error("the sheet's rules are in the stylesheet every page loads")
+	}
+	if len(css) > 4096 {
+		t.Errorf("%d bytes", len(css))
+	}
+}
+
+func TestTheSheetsCloseWordIsInBothLanguages(t *testing.T) {
+	if i18n.EN.T("sheet.close") != "Close" || i18n.TR.T("sheet.close") != "Kapat" {
+		t.Error("the word")
+	}
+	_, b := getProjects(t, removeModel(), "/projects/cirak")
+	if strings.Contains(b, `data-sheet="sheet.close"`) {
+		t.Error("the key is shown")
+	}
+}

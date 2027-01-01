@@ -320,7 +320,7 @@ var archivedOneTemplate = template.Must(template.New("archivedone").Funcs(langFu
 <h2>Delete this archive</h2>
 <p class="label">This removes the downloadable copy from this server for good. It cannot be undone. To delete it type its ID, <code>{{.ID}}</code>:</p>
 <p><input type="text" id="arc-delete-id" autocomplete="off" spellcheck="false" maxlength="20" aria-label="The archive ID"></p>
-<p><button class="btn" type="button" id="arc-delete" data-arc="{{.ID}}" disabled>Delete archive</button></p>
+<p><button class="btn btn--danger" type="button" id="arc-delete" data-arc="{{.ID}}" disabled>Delete archive</button></p>
 <p class="label" id="arc-delete-out" role="status"></p>
 {{else}}<p class="label">The manifest of this folder cannot be read, so it is named here and nothing more: it cannot be downloaded or deleted from the console. The folder is on this server, under the archive directory.</p>
 {{end}}{{end}}</section>

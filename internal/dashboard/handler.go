@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard-live.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js assets/dashboard-live.js
+//go:embed assets/dashboard.css assets/dashboard-live.css assets/dashboard-sheet.css assets/dashboard-sheet.js assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js assets/dashboard-live.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -41,6 +41,8 @@ const (
 	// scriptProjects is the script of the page of one project (LIMITS-FORM, ADR-022 A2 section 5.1): the limits form. It has a cap of its own (4 KiB) outside the D94 sum, and the page
 	// loads it only when the form is there (the write surface on and a template to check against).
 	scriptProjects = "dashboard-projects.js"
+	// scriptSheet (LAYOUT-1, #3088, D248) opens a link marked data-sheet in a <dialog>: GET only, a cap of its own (4 KiB) outside the D94 sum.
+	scriptSheet = "dashboard-sheet.js"
 	// scriptWsActions is the script of the Start, Stop and Stop anyway buttons of a workspace (STOP-BTN, task #2123), on the page of one workspace and on its row of the list. It has a cap of
 	// its own (4 KiB) outside the D94 sum, and a page loads it only when a button is there (the workspaces socket on, a workspace the daemon says runs or is stopped).
 	scriptWsActions = "dashboard-wsactions.js"
@@ -278,7 +280,8 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/audit", Methods: getHead, Handler: d.auditPageHandler()},
 		{Path: "/api/audit", Methods: getHead, Handler: d.auditJSONHandler()},
 		{Path: "/dashboard.css", Methods: getHead, Handler: assetHandler("assets/dashboard.css", "text/css; charset=utf-8")},
-		{Path: "/dashboard-live.css", Methods: getHead, Handler: assetHandler("assets/dashboard-live.css", "text/css; charset=utf-8")}, // LIVE-2: the live map's rules, linked by Home only
+		{Path: "/dashboard-live.css", Methods: getHead, Handler: assetHandler("assets/dashboard-live.css", "text/css; charset=utf-8")},   // LIVE-2: the live map's rules, linked by Home only
+		{Path: "/dashboard-sheet.css", Methods: getHead, Handler: assetHandler("assets/dashboard-sheet.css", "text/css; charset=utf-8")}, // LAYOUT-1: the sheet's rules, linked by dashboard-sheet.js when it opens one
 	}
 	// CONSOLE-S1 (D178): the typeface, served by the console itself with its licence; font-src 'self' is the CSP's only new word.
 	table = append(table,

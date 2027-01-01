@@ -460,7 +460,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 </div><aside class="agent-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{if .WorkIs}}<section class="agent-work agent-work--wide">` + agentWorkBlock + agentWorkChanges + `</section>{{end}}{{if .Facts}}<dl class="agent-dl">{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
 {{end}}
 {{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
-{{end}}{{end}}{{if or .EditorHref .Acts $merge .ArchiveHref}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}">{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{if not .Tab}}</aside></div>{{end}}{{end}}
+{{end}}{{end}}{{if or .EditorHref .Acts $merge .ArchiveHref}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{if not .Tab}}</aside></div>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">{{t $.Lang "frame.allProjects"}}</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
@@ -515,7 +515,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 </div>
 {{end}}{{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}</details>
-{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove">{{t $.Lang "proj.remove.link"}}</a></p>
+{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "proj.remove.link"}}</a></p>
 {{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <div class="card"><div class="state"><h2>{{t $.Lang "proj.none.h"}}</h2><p>{{t $.Lang "proj.none"}}</p></div></div>
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
@@ -558,6 +558,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{end}}{{if .PubKeyScript}}<script src="/` + scriptPublishKey + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
 {{end}}{{if .MergeScript}}<script src="/` + scriptMerge + `"></script>
+{{end}}{{if or (and .One .RemoveOn) (and .Agent .Agent.ArchiveHref)}}<script src="/` + scriptSheet + `"></script>
 {{end}}{{if .WorkScript}}<script src="/` + scriptWorkLimits + `"></script>
 {{end}}</body>
 </html>
