@@ -44,7 +44,7 @@
  "home.needs.aria": "What waits for you",
  "home.need.session": "A session",
  "home.need.permission": "{0} asks for a permission",
- "home.need.permission.sub": "It does not go on until you answer.",
+ "home.need.permission.sub": "It does not go on until the question is answered. To refuse it and stop the run, tell Claude in Chat: stop this run (stopping refuses the question first).",
  "home.need.permission.link": "See what it asks",
  "home.need.question": "{0} has a question",
  "home.need.question.sub": "It waits for your answer.",

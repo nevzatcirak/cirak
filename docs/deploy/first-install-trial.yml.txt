@@ -383,6 +383,35 @@ jobs:
           echo "== the last lines of the workspace daemon's journal =="
           sudo journalctl --no-pager -n 60 "_UID=$(id -u cirakws 2>/dev/null || echo 0)" 2>&1 | filt | tail -n 60
           exit 0
+      - name: Stage 10, the road OpenCode will take into a workspace (probe 1 of ADR-038 A19, OC-C1)
+        run: |
+          set -eu
+          cd "$TRIAL/way"
+          # This stage runs BEFORE stage 9 (the undo) because it needs the workspace of stage 6 alive; it is numbered 10 because the undo stays the last word. It asks the rootless daemon three things
+          # that the exec relay (ADR-038 A3) depends on, with the docker CLI of the daemon's user on the workspace's own container and the wrapper from the parts volume: no OpenCode and no account key.
+          blocked() { echo "10 opencode road: BLOCKED: $1" | tee -a "$TRIAL/stages" >&2; exit 0; }
+          grep -q '^6 workspace: ok' "$TRIAL/stages" || blocked "it needs a workspace (stage 6)"
+          ws="sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock"
+          name="$($ws ps --format '{{.Names}}' | sed -n 's/^\(cirak-ws-ws_[a-z2-7]\{26\}\)$/\1/p' | head -1)"
+          [ -n "$name" ] || blocked "no workspace container is running"
+          # (a) the end of a client's stdin reaches an exec: cat ends and gives back what it was sent
+          a="$(printf 'abc' | timeout 20 $ws exec -i "$name" cat 2>&1 || echo FAILED)"
+          [ "$a" = abc ] || blocked "(a) an exec did not see the end of its client's stdin (it answered: $(printf %s "$a" | head -c 100))"
+          # (b) the wrapper's relay carries bytes both ways to a listener inside the container (socat, which the worker image has, as an echo server on the relay's own port 4096)
+          $ws exec -d "$name" socat TCP-LISTEN:4096,bind=127.0.0.1,reuseaddr,fork EXEC:/bin/cat || blocked "(b) the listener could not be started in the workspace"
+          sleep 2
+          # the relay ends when EITHER side ends (relay.go), so the client keeps its end open until the answer is back, as an HTTP client does
+          b="$( (printf 'hello'; sleep 4) | timeout 20 $ws exec -i "$name" /opt/cirak/bin/cirak-ws-run relay 4096 2>&1 || echo FAILED)"
+          [ "$b" = hello ] || blocked "(b) the relay did not carry the bytes both ways (it answered: $(printf %s "$b" | head -c 100))"
+          # (c) a client that hangs up while the relay runs leaves no relay process behind (timeout ends the client after 5 s; the daemon must end the exec's process)
+          (sleep 30 | timeout 5 $ws exec -i "$name" /opt/cirak/bin/cirak-ws-run relay 4096 > /dev/null 2>&1) || true
+          sleep 3
+          # The counting shell must never be in its own count (OC-C1b P2-2): its command line holds the pattern, so the pattern is written [c]irak..., which the text [c]irak-ws-run does not match. An image with no pgrep is said so (procps).
+          left="$($ws exec "$name" sh -c 'command -v pgrep >/dev/null 2>&1 || { echo NOPGREP; exit 0; }; pgrep -f "[c]irak-ws-run relay" | wc -l' 2>&1 | tr -d ' \r')"
+          $ws exec "$name" pkill socat || true
+          [ "$left" != NOPGREP ] || blocked "(c) the worker image has no pgrep (the procps package), so a relay left behind cannot be counted here"
+          [ "$left" = 0 ] || blocked "(c) $left relay process(es) are still in the workspace after the client hung up"
+          echo "10 opencode road: ok (the daemon delivers the end of stdin to an exec; the relay carries bytes both ways; a client that hangs up leaves no relay). NOT TRIED, needs the OpenCode program and an account key: how many relay execs a page load makes; whether the agent's user can read the OpenCode server's password and use its permission endpoint (probe 2)" >> "$TRIAL/stages"
       - name: Stage 9, the script's undo removes what it made and only that
         run: |
           set -eEu
@@ -407,14 +436,14 @@ jobs:
           cat "$TRIAL/stages"
           # a stage that wrote no line at all is named (a step that never ran, or was cut by the runner), so that "not every stage ran" says which
           # (the loop variable is st: n is the count of commands by hand, read above and printed below; TRIAL-FIX-8: the loop had used n and the count said 9)
-          for st in 1 2 3 4 5 6 7 8 9; do grep -q "^$st " "$TRIAL/stages" || echo "stage $st wrote no line" >&2; done
-          echo "== stages that are ok: $(grep -c ': ok' "$TRIAL/stages") of 9; blocked: $(grep -c 'BLOCKED' "$TRIAL/stages"); commands by hand: $n to install, $u to upgrade =="
+          for st in 1 2 3 4 5 6 7 8 9 10; do grep -q "^$st " "$TRIAL/stages" || echo "stage $st wrote no line" >&2; done
+          echo "== stages that are ok: $(grep -c ': ok' "$TRIAL/stages") of 10; blocked: $(grep -c 'BLOCKED' "$TRIAL/stages"); commands by hand: $n to install, $u to upgrade =="
           {
             echo "### First install trial"
             echo
             echo "| stage | result |"
             echo "| --- | --- |"
-            sed 's/^\([0-9]\) \([a-z ]*\): \(.*\)$/| \1 \2 | \3 |/' "$TRIAL/stages"
+            sed 's/^\([0-9]\{1,2\}\) \([a-z ]*\): \(.*\)$/| \1 \2 | \3 |/' "$TRIAL/stages"
             echo
             echo "A person types **$n** commands to install (the README says three):"
             sed 's/^/- /' "$TRIAL/hand-install"
@@ -423,7 +452,7 @@ jobs:
             sed 's/^/- /' "$TRIAL/hand-upgrade"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           if grep -q 'BLOCKED' "$TRIAL/stages"; then echo "a stage is blocked" >&2; exit 1; fi
-          [ "$(grep -c ': ok' "$TRIAL/stages")" = 9 ] || { echo "not every stage ran" >&2; exit 1; }
+          [ "$(grep -c ': ok' "$TRIAL/stages")" = 10 ] || { echo "not every stage ran" >&2; exit 1; }
           if [ "$n" -gt 3 ] || [ "$u" -gt 3 ]; then echo "more than three commands by hand: $n to install, $u to upgrade" >&2; exit 1; fi
       - name: Take everything down
         if: always()

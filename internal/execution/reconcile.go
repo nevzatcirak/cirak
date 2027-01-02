@@ -70,7 +70,7 @@ func snapshot(v Execution) Execution {
 		v.PendingPermission = copyPending(v.PendingPermission)
 		v.PendingPermissionCount = copyCount(v.PendingPermissionCount)
 	} else {
-		v.PendingPermission, v.PendingPermissionCount = nil, nil
+		v.PendingPermission, v.PendingPermissionCount, v.PendingPermissionNote = nil, nil, ""
 	}
 	return v
 }
@@ -252,7 +252,7 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 			// Observation failed: never keep a stale actionable detail or count.
 			x.setViewLocked(func(v *Execution) {
 				v.PermissionRejection = nil
-				v.PendingPermission, v.PendingPermissionCount = nil, nil
+				v.PendingPermission, v.PendingPermissionCount, v.PendingPermissionNote = nil, nil, ""
 			})
 		}
 		// The error is threaded out for classification only: an
@@ -377,7 +377,7 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 				m.setLiveness(x, unavailableLiveness(m.clock().UTC(), m.thresholdsObject()))
 				x.setViewLocked(func(v *Execution) {
 					v.PermissionRejection = nil
-					v.PendingPermission, v.PendingPermissionCount = nil, nil
+					v.PendingPermission, v.PendingPermissionCount, v.PendingPermissionNote = nil, nil, ""
 				})
 				return Fail("FORBIDDEN", "correlated assistant workspace differs")
 			}
@@ -438,6 +438,10 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 				v.State = "waiting_for_permission"
 				v.PendingPermissionCount = &n
 				v.PendingPermission = pendingDetail
+				v.PendingPermissionNote = ""
+				if pendingDetail == nil {
+					v.PendingPermissionNote = PendingNotVerifiedNote
+				}
 				v.Updated = now
 			})
 			return nil

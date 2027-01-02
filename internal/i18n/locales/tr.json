@@ -44,7 +44,7 @@
  "home.needs.aria": "Sizi bekleyenler",
  "home.need.session": "Bir oturum",
  "home.need.permission": "{0} bir izin istiyor",
- "home.need.permission.sub": "Siz yanıtlayana kadar devam etmez.",
+ "home.need.permission.sub": "Soru yanıtlanana kadar devam etmez. Reddedip çalışmayı durdurmak için Claude'a Sohbet'te söyleyin: bu çalışmayı durdur (durdurma önce soruyu reddeder).",
  "home.need.permission.link": "Ne istediğine bakın",
  "home.need.question": "{0} bir soru soruyor",
  "home.need.question.sub": "Yanıtınızı bekliyor.",

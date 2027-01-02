@@ -43,7 +43,9 @@ func WsPartsAssetName(goarch string) string {
 type AppsBuild struct {
 	Digest       string // the pin, `sha256:<64 hex>`
 	ClaudeSHA256 string // sha256 of the Claude binary that was copied (for the operator's record)
-	Machine      string // the ELF machine of the three programs: "amd64" or "arm64"
+	// OpenCodeSHA256 is the sha256 of the OpenCode program that was copied (OC-C1), "" when none was.
+	OpenCodeSHA256 string
+	Machine        string // the ELF machine of the three programs: "amd64" or "arm64"
 }
 
 var (
@@ -73,6 +75,16 @@ func BuildPartsOnlyFor(archive []byte, out, goarch string) (AppsBuild, error) {
 }
 
 func buildAppsDir(archive, claude []byte, withClaude bool, out, goarch string) (AppsBuild, error) {
+	return buildAppsDirWith(archive, claude, withClaude, nil, out, goarch)
+}
+
+// BuildAppsDirWithOpenCode is BuildAppsDirFor or BuildPartsOnlyFor (withClaude says which) with the operator's own OpenCode program as `bin/opencode` as well (OC-C1, ADR-038 A19 part 2): an ELF program
+// of the same machine as the parts, checked like the Claude binary, its sha256 returned for the operator's record. Nil opencode is none: the result is the same as without it.
+func BuildAppsDirWithOpenCode(archive, claude []byte, withClaude bool, opencode []byte, out, goarch string) (AppsBuild, error) {
+	return buildAppsDirWith(archive, claude, withClaude, opencode, out, goarch)
+}
+
+func buildAppsDirWith(archive, claude []byte, withClaude bool, opencode []byte, out, goarch string) (AppsBuild, error) {
 	var res AppsBuild
 	if goarch != "" && WsPartsAssetName(goarch) == "" {
 		return res, fmt.Errorf("apps: no parts are built for the architecture %q", goarch)
@@ -86,6 +98,9 @@ func buildAppsDir(archive, claude []byte, withClaude bool, out, goarch string) (
 	}
 	if withClaude && (len(claude) == 0 || int64(len(claude)) > maxClaudeBytes) {
 		return res, errors.New("apps: the Claude binary is empty or too large")
+	}
+	if opencode != nil && (len(opencode) == 0 || int64(len(opencode)) > maxClaudeBytes) {
+		return res, errors.New("apps: the OpenCode program is empty or too large")
 	}
 	machine := ""
 	for _, n := range partNames {
@@ -111,6 +126,15 @@ func buildAppsDir(archive, claude []byte, withClaude bool, out, goarch string) (
 		}
 		if cm != machine {
 			return res, fmt.Errorf("apps: the Claude binary is for %s, the programs of the release are for %s", cm, machine)
+		}
+	}
+	if opencode != nil {
+		om, _, err := elfInfo(opencode)
+		if err != nil {
+			return res, fmt.Errorf("apps: the OpenCode program: %w", err)
+		}
+		if om != machine {
+			return res, fmt.Errorf("apps: the OpenCode program is for %s, the programs of the release are for %s", om, machine)
 		}
 	}
 	if err := os.Mkdir(out, 0o700); err != nil { // fails when it exists: nothing is overwritten
@@ -140,6 +164,12 @@ func buildAppsDir(archive, claude []byte, withClaude bool, out, goarch string) (
 			data []byte
 		}{"claude", claude})
 	}
+	if opencode != nil {
+		files = append(files, struct {
+			name string
+			data []byte
+		}{"opencode", opencode})
+	}
 	for _, f := range files {
 		if err := writeProgram(filepath.Join(bin, f.name), f.data); err != nil {
 			return fail(err)
@@ -149,11 +179,16 @@ func buildAppsDir(archive, claude []byte, withClaude bool, out, goarch string) (
 	if err != nil {
 		return fail(err)
 	}
-	if !withClaude {
-		return AppsBuild{Digest: d, Machine: machine}, nil
+	res = AppsBuild{Digest: d, Machine: machine}
+	if withClaude {
+		sum := sha256.Sum256(claude)
+		res.ClaudeSHA256 = hex.EncodeToString(sum[:])
 	}
-	sum := sha256.Sum256(claude)
-	return AppsBuild{Digest: d, ClaudeSHA256: hex.EncodeToString(sum[:]), Machine: machine}, nil
+	if opencode != nil {
+		sum := sha256.Sum256(opencode)
+		res.OpenCodeSHA256 = hex.EncodeToString(sum[:])
+	}
+	return res, nil
 }
 
 // writeProgram writes a new file (never over one, never through a link) and sets 0755 whatever the umask.

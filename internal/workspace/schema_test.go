@@ -18,6 +18,7 @@ func TestTheEnvironmentNamesAreTheSchemasNames(t *testing.T) {
 		"workspace.egress_proxy_image":     EnvEgressProxyImage,
 		"workspace.default_template":       EnvDefaultTemplate,
 		"workspace.code_server_exec_relay": EnvCodeServerExecRelay,
+		"workspace.opencode_in_workspaces": EnvOpenCodeInWorkspaces,
 		"workspace.host_memory_mib":        EnvHostMemoryMiB,
 		"workspace.host_disk_gib":          EnvHostDiskGiB,
 	} {

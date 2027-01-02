@@ -174,6 +174,7 @@ func (w *lifecycleWiring) setWorkspaces(rt *workspaceRuntime) {
 		return
 	}
 	w.create.SetWorkspaces(createWorkspaces{rt.Ensurer()})  // a nil create (a read-only ingress) is a no-op
+	w.create.SetOpenCodeInWorkspaces(rt.openCodeIn)         // OC-C1: OpenCode runs in a workspace's container (workspace.opencode_in_workspaces)
 	w.archive.SetWorkspaces(createWorkspaces{rt.Ensurer()}) // WP4: the archive tools admit a workspace's session through its root (a nil archive is a no-op)
 }
 

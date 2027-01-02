@@ -814,6 +814,9 @@
                       "integer"
                     ]
                   },
+                  "pending_permission_note": {
+                    "type": "string"
+                  },
                   "project": {
                     "additionalProperties": false,
                     "properties": {
@@ -1381,6 +1384,9 @@
                     "null",
                     "integer"
                   ]
+                },
+                "pending_permission_note": {
+                  "type": "string"
                 },
                 "permission_denials": {
                   "items": {
@@ -2276,6 +2282,9 @@
                 "integer"
               ]
             },
+            "pending_permission_note": {
+              "type": "string"
+            },
             "permission_denials": {
               "items": {
                 "additionalProperties": false,
@@ -3090,6 +3099,9 @@
                 "integer"
               ]
             },
+            "pending_permission_note": {
+              "type": "string"
+            },
             "project": {
               "additionalProperties": false,
               "properties": {
@@ -3621,6 +3633,9 @@
                 "null",
                 "integer"
               ]
+            },
+            "pending_permission_note": {
+              "type": "string"
             },
             "permission_denials": {
               "items": {
@@ -4765,6 +4780,9 @@
                       "null",
                       "integer"
                     ]
+                  },
+                  "pending_permission_note": {
+                    "type": "string"
                   },
                   "project": {
                     "additionalProperties": false,
@@ -6118,6 +6136,9 @@
                 "integer"
               ]
             },
+            "pending_permission_note": {
+              "type": "string"
+            },
             "permission_denials": {
               "items": {
                 "additionalProperties": false,
@@ -6751,6 +6772,9 @@
                     "null",
                     "integer"
                   ]
+                },
+                "pending_permission_note": {
+                  "type": "string"
                 },
                 "permission_denials": {
                   "items": {
