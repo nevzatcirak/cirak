@@ -39,6 +39,7 @@ func copyTime(p *time.Time) *time.Time {
 func snapshot(v Execution) Execution {
 	v.Ended = copyTime(v.Ended)
 	v.MonitorEndedAt = copyTime(v.MonitorEndedAt)
+	v.MonitorUntil = copyTime(v.MonitorUntil)
 	v.ReconciledAt = copyTime(v.ReconciledAt)
 	v.GuardReleasedAt = copyTime(v.GuardReleasedAt)
 	v.RetryAttemptSince = copyTime(v.RetryAttemptSince)
@@ -240,6 +241,7 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		x.observationValid = false
+		x.noteLookLocked(m.clock().UTC(), false, false, false, nil)
 		if !terminal(x.view.State) {
 			now := time.Now().UTC()
 			unresolved(x, reason, message, now, x.monitorDone)
@@ -412,6 +414,7 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	// It is assigned only to x.view.PermissionRejection and never consulted for
 	// state, error, unresolved, ended_at, the guard or idempotency.
 	rejection := m.assessRejection(x, assistants, unfinished, m.clock().UTC())
+	x.noteLookLocked(lnow, true, pending || (exists && (status.Type == "busy" || status.Type == "retry")), !exists || status.Type == "idle", liveness.LastNativeProgressAt)
 	// Pending/unknown permission state prevents a terminal promotion and admission.
 	for _, p := range permissions {
 		if p.SessionID == x.native {

@@ -85,11 +85,15 @@ type ResultSummary struct {
 	// hold no assistant text. Omitted otherwise (an OpenCode result is unchanged).
 	FinalTextAbsent string          `json:"final_text_absent,omitempty" jsonschema:"why final_text is absent when the harness can tell (Claude Code only): no_assistant_text (the run holds no assistant text of the main agent) or assistant_text_truncated (the last assistant block was too large to keep); omitted otherwise"`
 	DiffStat        *ResultDiffStat `json:"diff_stat,omitempty"`
-	ToolCalls       []ResultTool    `json:"tool_calls,omitempty"`
-	ToolCallMore    int             `json:"tool_calls_more,omitempty"`
-	Errors          *ResultErrors   `json:"errors,omitempty"`
-	Cost            *ResultCost     `json:"cost,omitempty"`
-	MessageCount    int             `json:"message_count"`
+	// ToolEdits counts what the tool calls of the run say they changed (OC-RUN, #3177): completed edit, write, multiedit and patch calls and the distinct files they name; counts only. EditsNote says
+	// so in one sentence when the repository diff of the session (diff_stat) shows fewer files, as it does when the work is in a repository inside the session's directory.
+	ToolEdits    *ResultToolEdits `json:"tool_edits,omitempty"`
+	EditsNote    string           `json:"edits_note,omitempty"`
+	ToolCalls    []ResultTool     `json:"tool_calls,omitempty"`
+	ToolCallMore int              `json:"tool_calls_more,omitempty"`
+	Errors       *ResultErrors    `json:"errors,omitempty"`
+	Cost         *ResultCost      `json:"cost,omitempty"`
+	MessageCount int              `json:"message_count"`
 }
 
 // ResultText is the text of the last completed assistant message, cut on a character boundary; DroppedBytes counts what the cut removed.
@@ -107,6 +111,12 @@ type ResultDiffStat struct {
 	Files     int  `json:"files"`
 	Additions int  `json:"additions"`
 	Deletions int  `json:"deletions"`
+}
+
+// ResultToolEdits is the count of completed file-changing tool calls and of the distinct files they name.
+type ResultToolEdits struct {
+	Edits int `json:"edits"`
+	Files int `json:"files"`
 }
 
 // ResultTool counts the tool parts of one tool name and status. No input, output, title, path or time is carried.
@@ -328,6 +338,7 @@ func compactResult(view string, limit, finalTextCap int, x execution.Execution, 
 	started, updated := x.Started, x.Updated
 	sum.StartedAt, sum.UpdatedAt, sum.EndedAt = &started, &updated, x.Ended
 	sum.DiffStat = diffStat(msgs, x.MessageID)
+	sum.ToolEdits, sum.EditsNote = toolEdits(msgs, sum.DiffStat)
 	calls := toolCalls(msgs)
 	if len(calls) > resultMaxToolCalls {
 		sum.ToolCallMore = len(calls) - resultMaxToolCalls
@@ -457,6 +468,53 @@ func diffStat(msgs []opencode.Message, messageID string) *ResultDiffStat {
 		return st
 	}
 	return nil
+}
+
+// editTools are the OpenCode tools that change a file; a call counts when its state says completed.
+var editTools = map[string]bool{"edit": true, "write": true, "multiedit": true, "patch": true}
+
+// toolEdits reads the completed edit calls of the assistant messages: how many, and in how many distinct files (the path is read from the call's input and never carried out). The note is
+// set when the files the calls name outnumber those of the session's diff, or the diff shows none.
+func toolEdits(msgs []opencode.Message, d *ResultDiffStat) (*ResultToolEdits, string) {
+	files := map[string]bool{}
+	edits := 0
+	for _, m := range msgs {
+		if m.Info.Role != "assistant" {
+			continue
+		}
+		for _, raw := range m.Parts {
+			var p struct {
+				Type  string `json:"type"`
+				Tool  string `json:"tool"`
+				State struct {
+					Status string `json:"status"`
+					Input  struct {
+						FilePath  string `json:"filePath"`
+						FilePath2 string `json:"file_path"`
+						Path      string `json:"path"`
+					} `json:"input"`
+				} `json:"state"`
+			}
+			if json.Unmarshal(raw, &p) != nil || p.Type != "tool" || !editTools[strings.ToLower(p.Tool)] || p.State.Status != "completed" {
+				continue
+			}
+			edits++
+			for _, f := range []string{p.State.Input.FilePath, p.State.Input.FilePath2, p.State.Input.Path} {
+				if f != "" {
+					files[f] = true
+					break
+				}
+			}
+		}
+	}
+	if edits == 0 {
+		return nil, ""
+	}
+	te := &ResultToolEdits{Edits: edits, Files: len(files)}
+	if d != nil && d.Computed && te.Files > d.Files {
+		return te, fmt.Sprintf("edits by tools: %d in %d files; the repository of the session shows %d", te.Edits, te.Files, d.Files)
+	}
+	return te, ""
 }
 
 // toolCalls counts the tool parts of the assistant messages by tool and status: no input, output, title, path or time. A tool without a state is counted as unknown.

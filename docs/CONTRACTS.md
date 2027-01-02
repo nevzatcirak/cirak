@@ -732,12 +732,23 @@ native observation/Abort operation runs for each execution. Queue/request timeou
 may return a tool error; it neither releases the guard nor retries Prompt.
 
 The background monitor window is 300s/default 500ms. **A run that is still natively working at the window keeps being followed**
-(BUG-UNKNOWN-BUSY #993): while the last probe saw the native status `busy` or `retry` (state `running`), or a pending permission
-(`waiting_for_permission`), the monitor continues, polling every 5 s instead of 500 ms, up to `liveness.monitor_max_s`
-(`CIRAK_LIVENESS_MONITOR_MAX_S`; default 7200, 300 to 28800). A turn longer than 5 minutes is therefore `running`, not `unknown`.
-A run that is not natively working at the window (unreadable, idle without terminal proof) ends its monitor there with
-`unresolved.reason = MONITOR_EXPIRED`, as before, and so does a run still working at `monitor_max_s`. `running` here means the native
-status is busy; whether progress is fresh is the separate, report-only `liveness` block. `execution.New` (the smoke tools) keeps the
+(BUG-UNKNOWN-BUSY #993, changed by OC-RUN #3177): past the window the monitor continues, polling every 5 s instead of 500 ms, up to
+`liveness.monitor_max_s` (`CIRAK_LIVENESS_MONITOR_MAX_S`; default 7200, 300 to 28800), **whatever one look says**: a read that failed once, a
+status list that leaves the session out for a moment or an idle status without proof never ends it. It ends early, with
+`unresolved.reason = MONITOR_EXPIRED`, only when at least three looks in a row, over the no-progress bound (`liveness.no_progress_s`,
+default 120 s), found nothing alive: native neither `busy` nor `retry`, no permission pending, no newer write to the run's messages
+(or the reads failing). A look that is busy, or in which the newest message moved on, clears the streak. So a turn longer than 5 minutes is `running`, not
+`unknown`. `send_prompt` and every execution object say the limit: `monitor_until` (the window, or `monitor_max_s` past it).
+A run still working at `monitor_max_s` is `unknown`, `MONITOR_EXPIRED`, as before. `running` here means the native
+status is busy. **An unknown run is not locked for good (OC-RUN, ADR-020):** `SESSION_BUSY` names the execution and, for a run whose
+monitor is over and whose outcome is unknown, is `retryable: true` and says to call `interrupt_execution` with it. That call reads the native side just now
+and, when it says `idle` or absent, nothing is pending and the newest message of the run has not been written to for the no-progress bound,
+settles the run as `interrupted` (`ended_at` the last write) and frees the guard, without an Abort; the messages that were left unfinished
+no longer refuse the next prompt. While the native side is busy, retrying or has a permission waiting, or when it cannot be read, nothing is settled (Abort, as before).
+A run whose monitor is over and that in truth completed becomes `completed` on the next read (late completion, ADR-011). The result summary of
+an OpenCode run carries `tool_edits` (completed edit calls and the files they name, counts only) and, when the repository diff of the session shows fewer files
+(the work was in a repository inside the session's directory), `edits_note`: "edits by tools: 24 in 9 files; the repository of the session shows 1".
+ whether progress is fresh is the separate, report-only `liveness` block. `execution.New` (the smoke tools) keeps the
 single 5 minute window. No perpetual reconciliation loop
 is created: another bounded attempt requires another read call. Cancelled client
 reads cannot cancel accepted native work; Close cancels/joins monitors/probes.
