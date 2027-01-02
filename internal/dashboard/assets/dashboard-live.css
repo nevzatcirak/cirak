@@ -4,3 +4,5 @@
 .hrow-meta{display:flex;flex-direction:column;align-items:flex-end;flex:none;text-align:right;white-space:nowrap}.hrow-meta span{white-space:nowrap}#live-now li:last-child .hrow{border-bottom:0}
 /* LIVE-3 (#3003 item 3): the agent's own map under its job; on a phone (one column) it takes at most 45 % of the height */
 @media(max-width:62.4375rem){.agent-live svg{max-height:45vh}}
+#al-svg [role="button"] { cursor: pointer; }
+#al-svg [role="button"]:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }

@@ -224,6 +224,7 @@ type projPage struct {
 	TimeScript   bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	MergeScript  bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
 	WorkScript   bool           // LIMITS-IN-CONSOLE: the page has the form of how long agents work, so it loads dashboard-worklimits.js
+	StoryScript  bool           // V6-2: the agent's page has its steps: it loads the sheet (a step opens its input and output there)
 	LiveScript   bool           // LIVE-3: the agent's own live map is on the page, so it loads the core, dashboard-live.js (the drawing) and dashboard-agent-live.js, and dashboard-live.css
 }
 
@@ -339,6 +340,8 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					v.Script, v.ScriptName = true, scriptCore
 				}
 				v.LiveScript = ap.Live
+				v.StoryScript = ap.Story() != nil && ap.Tab == ""
+				v.TimeScript = v.TimeScript || (v.StoryScript && len(ap.Story().Steps) > 0)
 			} else if one {
 				found := false
 				for _, row := range rows {
@@ -504,11 +507,11 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{if .WorkIs}}<section class="agent-work agent-work--phone">` + agentWorkBlock + `</section>
 {{end}}{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if .JobISO}}, <time datetime="{{.JobISO}}" data-loc="dt">{{.JobWhen}}</time>{{end}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}{{if .Live}}
 <section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="{{.Href}}" hidden><h2 id="h-alive" class="agent-h">{{t $.Lang "live.h"}}</h2><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t $.Lang "live.agent.aria" .Name}}"></svg></div><p id="al-now"></p><p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p><div id="al-latest" hidden><h3 class="agent-h">{{t $.Lang "live.latest"}}</h3><ul id="al-feed"></ul></div><script type="application/json" id="live-words">{{liveWords $.Lang}}</script></section>{{end}}
-{{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p></section>{{end}}
+{{if .Story}}{{template "astory" .}}{{end}}{{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p></section>{{end}}
 {{with .Work}}{{if .Memory}}<p class="agent-oom" role="status">{{.Memory}} <a href="{{$.Agent.ProjectHref}}#pl-limits">{{t $.Lang "proj.limits"}}</a></p>{{end}}{{if .Answer}}<section class="agent-said"><h2 class="agent-h">{{t $.Lang "agent.saidLast"}}</h2><p>{{.Answer}}</p></section>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{if .Steps}}<details class="drow agent-did"><summary><span class="sname">{{tn $.Lang "agent.didN" .Calls}}</span></summary><ul class="hrows agent-rows" aria-label="{{t $.Lang "agent.tab.did"}}">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul></details>{{end}}{{end}}
 {{with .Work}}{{if .Runs}}<section class="arun" aria-labelledby="h-runs"><h2 id="h-runs" class="agent-h">{{t $.Lang "agent.tab.did"}}</h2><ol class="arun-rows">{{range .Runs}}<li><span class="arun-when">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="dt">{{.When}}</time>{{end}}</span><span class="arun-what">{{if .Line}}<span class="arun-line">{{.Line}}</span>{{else}}<span class="arun-known">{{.Known}}</span>{{end}}</span><span class="arun-size">{{.Size}}</span></li>{{end}}</ol></section>
 {{end}}{{end}}{{with .Why}}<section class="agent-why"><h2 class="agent-h">{{t $.Lang "agent.whyName" $.Agent.Name}}</h2><p>{{.}}</p></section>{{end}}
-</div><aside class="agent-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{if .WorkIs}}<section class="agent-work agent-work--wide">` + agentWorkBlock + `</section>{{end}}{{if or .ChangesLabel .Facts}}<dl class="agent-dl">{{if .ChangesLabel}}<div class="agent-dl-changes"><dt><a href="{{.Href}}?tab=changes" title="{{.ChangesTitle}}">{{t $.Lang "agent.changes"}}</a></dt><dd>{{if .ChangesCount}}{{.ChangesCount}}{{else}}{{t $.Lang "agent.changes.view"}}{{end}}</dd></div>{{end}}{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
+</div><aside class="agent-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{if .WorkIs}}<section class="agent-work agent-work--wide">` + agentWorkBlock + `</section>{{end}}{{if .Story}}{{template "aresult" .}}{{end}}{{if or .ChangesLabel .Facts}}{{if .Story}}<details class="atech"><summary class="fold"><b>{{t $.Lang "as.tech"}}</b></summary>{{end}}<dl class="agent-dl">{{if .ChangesLabel}}<div class="agent-dl-changes"><dt><a href="{{.Href}}?tab=changes" title="{{.ChangesTitle}}">{{t $.Lang "agent.changes"}}</a></dt><dd>{{if .ChangesCount}}{{.ChangesCount}}{{else}}{{t $.Lang "agent.changes.view"}}{{end}}</dd></div>{{end}}{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{if .Story}}</details>{{end}}{{end}}
 {{end}}
 {{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
 {{end}}{{end}}{{if and .Tab (or .EditorHref .Acts $merge .ArchiveHref)}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}" data-sheet="{{t $.Lang "sheet.close"}}"{{if .ProjectHref}} data-back="{{.ProjectHref}}"{{end}}>{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{if not .Tab}}</aside></div>{{end}}{{end}}
@@ -605,6 +608,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">{{t $.Lang "proj.foot"}}</a></p>
 {{end}}</main>` + frameClose + `
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}{{if .StoryScript}}<script src="/` + scriptSheet + `"></script>
 {{end}}{{if .LiveScript}}<script src="/` + scriptLive + `"></script>
 <script src="/` + scriptAgentLive + `"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
@@ -614,7 +618,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{end}}{{if .PubKeyScript}}<script src="/` + scriptPublishKey + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
 {{end}}{{if .MergeScript}}<script src="/` + scriptMerge + `"></script>
-{{end}}{{if or (and .One .RemoveOn) (and .Agent .Agent.ArchiveHref)}}<script src="/` + scriptSheet + `"></script>
+{{end}}{{if and (not .StoryScript) (or (and .One .RemoveOn) (and .Agent .Agent.ArchiveHref))}}<script src="/` + scriptSheet + `"></script>
 {{end}}{{if .WorkScript}}<script src="/` + scriptWorkLimits + `"></script>
 {{end}}</body>
 </html>

@@ -263,7 +263,7 @@ func TestTheComposeFileAndTheEnvExampleCarryTheUserMap(t *testing.T) {
 // second was the comparison, which took the adapter's command line (it follows the parts by design) for a change of the configuration.
 func TestTheVerdictsLoopDoesNotUseTheCountOfCommandsAndTheUpgradeComparesWhatMustStay(t *testing.T) {
 	src := read(t, trialText)
-	if strings.Contains(src, "for n in 1 2 3 4 5 6 7 8 9") || !strings.Contains(src, "for st in 1 2 3 4 5 6 7 8 9; do") {
+	if strings.Contains(src, "for n in 1 2 3 4 5 6 7 8 9") || !strings.Contains(src, "for st in 1 2 3 4 5 6 7 8 9 10; do") {
 		t.Error("the verdict's loop uses n, the count of commands by hand")
 	}
 	if !strings.Contains(src, `grep -v -e '"apps_dir"' -e '"command": ".*/apps.*/bin/claude"'`) {
@@ -491,9 +491,16 @@ func TestAStoppedUpgradeIsFinishedWithTheSameMending(t *testing.T) {
 
 func TestTheConsolePortIsTheFlagsWhenItIsGiven(t *testing.T) {
 	f := newFI(t)
-	p := freeLoopbackPort(t)
-	if code, out := f.run("y\n", args("--console-port", strconv.Itoa(p))...); code != 0 || !strings.Contains(out, "https://localhost:"+strconv.Itoa(p)) {
-		t.Fatalf("exit %d\n%s", code, out)
+	var p int
+	for try := 1; ; try++ { // TEST-PORT: the port the test names is free when it is taken; another port only for the script's refusal naming exactly it, at most portTries times
+		p = freeLoopbackPort(t)
+		code, out := f.run("y\n", args("--console-port", strconv.Itoa(p))...)
+		if code == 0 && strings.Contains(out, "https://localhost:"+strconv.Itoa(p)) {
+			break
+		}
+		if try == portTries || !portTaken(out, p) {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
 	}
 	if env := read2(t, filepath.Join(f.dir, ".env")); !strings.Contains(env, "\nCIRAK_CONSOLE_PORT="+strconv.Itoa(p)+"\n") {
 		t.Errorf(".env does not carry the port:\n%s", env)

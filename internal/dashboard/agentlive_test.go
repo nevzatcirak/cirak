@@ -118,10 +118,12 @@ class E {
 const ids = {};
 for (const id of ['agent-live', 'al-svg', 'al-map', 'al-now', 'al-count', 'al-red', 'al-latest', 'al-feed', 'live-words']) { ids[id] = new E(id === 'al-svg' ? 'svg' : 'x'); }
 ids['agent-live'].setAttribute('data-href', '/projects/api/main/hopper'); ids['agent-live'].hidden = true;
+if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); li.setAttribute('data-st', r); ids['as-list'].appendChild(li); });
+  ids['as-new'] = new E('button'); ids['as-new'].hidden = true; ids['as-new'].setAttribute('data-new', '{0} new steps'); ids['as-new'].setAttribute('data-new1', '1 new step'); }
 ids['live-words'].textContent = JSON.stringify(cfg.words);
 const docLs = {}; const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener(t, f) { (docLs[t] = docLs[t] || []).push(f); } };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
-const window = { cirakDash: D, localStorage: { getItem() { throw new Error('the agent page keeps no choice'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
+let scrollY = 0; const window = { get pageYOffset() { return scrollY; }, scrollTo() { scrollY = 0; }, cirakDash: D, localStorage: { getItem() { throw new Error('the agent page keeps no choice'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
 for (const f of ['assets/dashboard-live.js', 'assets/dashboard-agent-live.js']) { new Function('window', 'document', 'setTimeout', fs.readFileSync(f, 'utf8'))(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }); }
 function summary() {
   const svg = ids['al-svg'], out = { frozen: Object.isFrozen(window.cirakLive), red: ids['al-red'].textContent, redHidden: ids['al-red'].hidden, rootHidden: ids['agent-live'].hidden, mapHidden: ids['al-map'].hidden, nowHidden: ids['al-now'].hidden, latestHidden: ids['al-latest'].hidden, now: ids['al-now'].textContent, count: ids['al-count'].textContent,
@@ -140,11 +142,15 @@ function summary() {
   out.rings = []; svg.walk(e => { if (e.tag === 'circle' && e.at.r === '26') out.rings.push(e.at.visibility); });
   out.lines = []; svg.walk(e => { if (e.tag === 'line') out.lines.push(e.at.stroke); });
   ids['al-feed'].kids.forEach(li => out.feed.push({ text: li.textContent, bad: li.className === 'live-bad', id: li.id_ }));
+  if (ids['as-list']) { out.rows = ids['as-list'].kids.map(li => ({ st: li.getAttribute('data-st'), hidden: li.hidden, text: li.textContent })); out.newHidden = ids['as-new'].hidden; out.newText = ids['as-new'].textContent; }
   return out;
 }
 const results = [];
 for (const step of cfg.steps) {
   if (step.render !== undefined) { polls[polls.length - 1].render(step.render); }
+  if (step.scroll !== undefined) { scrollY = step.scroll; }
+  if (step.station !== undefined) { let i = -1; ids['al-svg'].walk(e => { if (e.tag === 'circle' && e.at.r === '22') { i++; if (i === step.station) for (const f of e.ls.click || []) f(); } }); }
+  if (step.click !== undefined) { for (const f of ids[step.click].ls.click || []) f(); }
   if (step.hide !== undefined) { document.hidden = step.hide; if (!step.hide) { for (const f of docLs.visibilitychange || []) f(); } }
   if (step.frame !== undefined) { const f = rafs.shift(); if (f) f(step.frame); }
   results.push(summary());
@@ -173,6 +179,13 @@ type agentLiveSum struct {
 		ID   int
 	}
 	Counts, Rings, Lines []string
+	Rows                 []struct {
+		St     string
+		Hidden bool
+		Text   string
+	}
+	NewHidden bool
+	NewText   string
 }
 
 var agentLiveWords = func() map[string]string {
@@ -402,5 +415,47 @@ func TestAnAgentThatWaitsSaysSoUnderItsNameInTheListAndOnTheMap(t *testing.T) {
 		if w := liveWordsOf(lang); w["state.waiting"] == "" || w["state.waiting"] != lang.T("state.waiting") {
 			t.Errorf("%s: the map's word for who waits is the page's: %q", lang, w["state.waiting"])
 		}
+	}
+}
+
+// V6-2 (#3180): a station of the map filters the list of steps under it; the steps the live answer has that the list has not come on top, and wait behind "N new steps" when the reader has scrolled, so nothing moves under them.
+func TestV62TheMapFiltersTheStepsAndNewStepsWaitWhenTheReaderHasScrolled(t *testing.T) {
+	list := map[string]any{"newest": "2026-12-31T11:59:00Z", "rows": []string{"think", "files", "command"}}
+	fresh := hopperLive(map[string]any{"steps": []any{
+		map[string]any{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"},
+		map[string]any{"kind": "test", "at": "2026-12-31T11:59:30Z"},
+		map[string]any{"kind": "read", "name": "old.go", "at": "2026-12-31T11:58:00Z"}}})
+	r := runAgentLive(t, map[string]any{"list": list, "steps": []any{
+		map[string]any{"render": hopperLive(map[string]any{"steps": []any{}})},
+		map[string]any{"station": 2},
+		map[string]any{"station": 2},
+		map[string]any{"scroll": 900}, map[string]any{"render": fresh},
+		map[string]any{"click": "as-new"},
+		map[string]any{"scroll": 0}, map[string]any{"render": fresh}}})
+	hidden := func(s agentLiveSum) string {
+		var o []string
+		for _, x := range s.Rows {
+			if x.Hidden {
+				o = append(o, "x")
+			} else {
+				o = append(o, ".")
+			}
+		}
+		return strings.Join(o, "")
+	}
+	if got := hidden(r[1]); got != "x.x" {
+		t.Errorf("the Files station shows only the steps of files: %q", got)
+	}
+	if got := hidden(r[2]); got != "..." {
+		t.Errorf("the same station again shows them all: %q", got)
+	}
+	if len(r[4].Rows) != 3 || r[4].NewHidden || r[4].NewText != "2 new steps" {
+		t.Errorf("a reader who has scrolled has nothing moved and is told: %+v", r[4])
+	}
+	if len(r[5].Rows) != 5 || !r[5].NewHidden || r[5].Rows[0].St != "files" {
+		t.Errorf("the new steps come on top when asked for: %+v", r[5])
+	}
+	if len(r[7].Rows) != 5 {
+		t.Errorf("a step already in the list is not added again: %d", len(r[7].Rows))
 	}
 }

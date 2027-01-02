@@ -31,6 +31,8 @@ const (
 	ClaudePath     = AppsMount + "/bin/claude"
 	AgentPath      = AppsMount + "/bin/cirak-ws-agent"
 	CodeServerPath = AppsMount + "/bin/code-server"
+	// OpenCodePath is the operator's own OpenCode program in the volume (OC-C1): the container's OpenCode server is this file, never whatever the image has on its PATH.
+	OpenCodePath = AppsMount + "/bin/opencode"
 
 	maxVolumeEntries = 20000
 	maxVolumeFile    = 1 << 30 // one file, 1 GiB
@@ -48,7 +50,7 @@ func refuseAppRun() error {
 }
 
 // hasApps reports whether the template asks for any of Cirak's parts.
-func hasApps(a workspace.Apps) bool { return a.CodeServer || a.Agent || a.ClaudeCLI }
+func hasApps(a workspace.Apps) bool { return a.CodeServer || a.Agent || a.ClaudeCLI || a.OpenCode }
 
 // VolumeDigest is the volume's pin: sha256 over the sorted listing of the tree, one line per directory (`d <path> <perm>`) and per regular file (`f <path> <perm> <size>
 // <sha256 of the content>`), the permission bits in four octal digits. It REFUSES a tree that is not clean: anything that is not a directory or a regular file (a link, a
@@ -115,6 +117,9 @@ func appEntrypoints(a workspace.Apps) []string {
 	out := []string{"bin/cirak-ws-run"}
 	if a.ClaudeCLI {
 		out = append(out, "bin/claude")
+	}
+	if a.OpenCode {
+		out = append(out, "bin/opencode")
 	}
 	if a.Agent {
 		out = append(out, "bin/cirak-ws-agent")
@@ -202,6 +207,9 @@ func appProbes(a workspace.Apps) [][]string {
 	out := [][]string{{WrapperPath, "version"}}
 	if a.ClaudeCLI {
 		out = append(out, []string{ClaudePath, "--version"})
+	}
+	if a.OpenCode { // OC-C1: a program that cannot run from the volume in this image refuses the start, as Claude Code does (app_cannot_run)
+		out = append(out, []string{OpenCodePath, "--version"})
 	}
 	if a.Agent {
 		out = append(out, []string{AgentPath, "--version"})

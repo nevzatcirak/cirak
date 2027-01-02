@@ -66,7 +66,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 	if n := strings.Count(body, `class="wait"`); n != 2 {
 		t.Errorf("%d things need a yes, want 2", n)
 	}
-	for _, want := range []string{"A session asks for a permission", "About “Config loader”. It does not go on until you answer.", "A session has a question", "About “Docs”. It waits for your answer.", "See what it asks", "Answer it"} {
+	for _, want := range []string{"A session asks for a permission", "About “Config loader”. It does not go on until the question is answered. To refuse it and stop the run, tell Claude in Chat: stop this run (stopping refuses the question first).", "A session has a question", "About “Docs”. It waits for your answer.", "See what it asks", "Answer it"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Home lacks %q", want)
 		}

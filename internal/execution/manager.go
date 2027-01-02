@@ -122,6 +122,9 @@ type Execution struct {
 	// They are present only while the state is waiting_for_permission.
 	PendingPermission      *PendingPermission `json:"pending_permission,omitempty"`
 	PendingPermissionCount *int               `json:"pending_permission_count,omitempty"`
+	// PendingPermissionNote (ASK-STUCK #3217) says what can be done when a question waits and pending_permission is absent (the request is not verified as this run's: ADR-024 A1.1, the permission
+	// incarnation is off by default): a closed sentence, no native text.
+	PendingPermissionNote string `json:"pending_permission_note,omitempty"`
 	// GuardReleasedAt is set only by the ADR-020 (b) operator release.
 	GuardReleasedAt *time.Time `json:"guard_released_at,omitempty"`
 	// ADR-021 §9, Claude Code harness only; all omitted for OpenCode, whose responses
@@ -644,6 +647,13 @@ retry:
 		}
 		for _, v := range permissions {
 			if v.SessionID == session {
+				// ASK-STUCK (#3217): a question whose run is gone (a run of this session is known here, and the session's guard is held by THIS admission alone) does not hold the session: it is refused
+				// (audited, as a stop does) and the list is read again. With no run known (a restart) nothing is refused here: that is OC-ORPHAN's.
+				if id := m.lastRunOf(session); id != "" && m.rejectPendingOfSession(ctx, r, session, directory, id) > 0 {
+					if again, e2 := p.Permissions(ctx); e2 == nil && pendingCount(again, session) == 0 {
+						break
+					}
+				}
 				release()
 				return Execution{}, false, Fail("SESSION_BUSY", "native permission pending")
 			}
@@ -961,7 +971,7 @@ func (m *Manager) settleInterrupted(x *run) Execution {
 		v.Unresolved = nil
 		v.Error = ""
 		v.PermissionRejection = nil
-		v.PendingPermission, v.PendingPermissionCount = nil, nil
+		v.PendingPermission, v.PendingPermissionCount, v.PendingPermissionNote = nil, nil, ""
 	})
 	m.setLiveness(x, nil)
 	m.mu.Lock()
@@ -1112,7 +1122,10 @@ func (m *Manager) Interrupt(ctx context.Context, id string) (Execution, error) {
 		return v, nil
 	}
 	requested := x.abortRequested
+	session, directory, execID := x.native, x.directory, x.view.ID
 	x.mu.Unlock()
+	// ASK-STUCK (#3217): the questions the session has pending are refused BEFORE the abort (also on a second stop, when the first one has ended the run and left its question behind).
+	m.rejectPendingOfSession(bounded, x.runner, session, directory, execID)
 	if err = bounded.Err(); err != nil {
 		return Execution{}, err
 	}

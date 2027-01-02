@@ -78,7 +78,8 @@ func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"Looking at the sign-in first", "old.go", "&#43;24", `<p class="agent-state">Working now`} { // AGENT-WIDE item 3: the older run's answer is its row's line
+	for _, bad := range []string{"Looking at the sign-in first", "old.go", "&#43;24", `<p class="agent-state">Working now`} { // (the list of steps is checked by agentsteps_test.go)
+		body := withoutStory(body) // AGENT-WIDE item 3: the older run's answer is its row's line
 		if strings.Contains(body, bad) {
 			t.Errorf("the page shows %q", bad)
 		}

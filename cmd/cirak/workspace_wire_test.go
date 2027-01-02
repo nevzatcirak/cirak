@@ -529,7 +529,9 @@ func TestNoProductionCodeSelectsTheExecRelay(t *testing.T) {
 		n := strings.Count(string(b), "ExecRelay")
 		if e.Name() == "workspaceruntime.go" {
 			// exactly the code-server place: the key's value, the one field set from it, and no other mention
-			if n != 2 || !strings.Contains(string(b), "docker.CodeServerConfig{ExecRelay: true}") || !strings.Contains(string(b), "if s.CodeServerExecRelay {") {
+			// OC-C1 (ADR-038 A19 part 3): the second place, for OpenCode, behind its own key workspace.opencode_in_workspaces (off by default): one mention more
+			if n != 3 || !strings.Contains(string(b), "docker.CodeServerConfig{ExecRelay: true}") || !strings.Contains(string(b), "if s.CodeServerExecRelay {") ||
+				!strings.Contains(string(b), "docker.OpenCodeConfig{ExecRelay: true}") || !strings.Contains(string(b), "if s.OpenCodeInWorkspaces {") {
 				t.Errorf("%s selects the exec relay in more than the code-server place (%d mentions)", e.Name(), n)
 			}
 			continue

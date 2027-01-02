@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,12 +21,14 @@ import (
 const installScript = "deploy/cirak-container/first-install.sh"
 
 type fi struct {
-	t    *testing.T
-	dir  string // the person's directory: the compose files, .env, the record
-	bin  string // fake commands
-	log  string // what sudo and the other fakes were asked
-	data string
-	env  []string
+	t       *testing.T
+	port    int // TEST-PORT: the console port written into .env.example; another is written when the script finds it taken meanwhile
+	retries int
+	dir     string // the person's directory: the compose files, .env, the record
+	bin     string // fake commands
+	log     string // what sudo and the other fakes were asked
+	data    string
+	env     []string
 }
 
 func newFI(t *testing.T) *fi {
@@ -42,7 +45,8 @@ func newFI(t *testing.T) *fi {
 			t.Fatal(err)
 		}
 		if n == ".env.example" { // TRIAL-FIX-5: the port the console is published on is looked at on this machine before anything is changed: the tests use a port nobody listens on, not the file's 443
-			b = []byte(strings.Replace(string(b), "CIRAK_CONSOLE_PORT=443\n", "CIRAK_CONSOLE_PORT="+strconv.Itoa(freeLoopbackPort(t))+"\n", 1))
+			f.port = freeLoopbackPort(t)
+			b = []byte(strings.Replace(string(b), "CIRAK_CONSOLE_PORT=443\n", "CIRAK_CONSOLE_PORT="+strconv.Itoa(f.port)+"\n", 1))
 		}
 		if err := os.WriteFile(filepath.Join(f.dir, n), b, 0o644); err != nil {
 			t.Fatal(err)
@@ -149,7 +153,42 @@ func (f *fi) state(name, content string) {
 	}
 }
 
+// portTaken says out is the script's refusal because something listens on exactly port (first-install.sh, the look at the console's port before anything is changed).
+func portTaken(out string, port int) bool {
+	return strings.Contains(out, "something listens on 127.0.0.1:"+strconv.Itoa(port)+" already (")
+}
+
+// portTries is how many ports a run is given at most.
+const portTries = 5
+
+// run runs the script; TEST-PORT: the port of .env.example was free when the test took it and another program of the run may take it before the script looks (the script is right, the test
+// raced). Only when the output is the script's refusal naming exactly that port, and nothing was changed (the look is before any change), the port is replaced by another free one and the
+// script runs again, at most portTries times in all. Any other result, or a port the test named itself (--console-port), is the first run's.
 func (f *fi) run(stdin string, args ...string) (int, string) {
+	f.t.Helper()
+	for i := 1; ; i++ {
+		before, _ := os.ReadFile(f.log)
+		code, out := f.run1(stdin, args...)
+		if code == 0 || i == portTries || f.port == 0 || !portTaken(out, f.port) || slices.Contains(args, "--console-port") {
+			return code, out
+		}
+		old := f.port
+		f.port = freeLoopbackPort(f.t)
+		p := filepath.Join(f.dir, ".env.example")
+		b, err := os.ReadFile(p)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(string(b), "CIRAK_CONSOLE_PORT="+strconv.Itoa(old)+"\n", "CIRAK_CONSOLE_PORT="+strconv.Itoa(f.port)+"\n", 1)), 0o644); err != nil {
+			f.t.Fatal(err)
+		}
+		_ = os.WriteFile(f.log, before, 0o644) // what the refused run asked of the fakes is not the test's
+		f.retries++
+		f.t.Logf("TEST-PORT: port %d was taken before the script looked; again with %d", old, f.port)
+	}
+}
+
+func (f *fi) run1(stdin string, args ...string) (int, string) {
 	f.t.Helper()
 	script, _ := filepath.Abs(filepath.Join("..", "..", installScript))
 	cmd := exec.Command("bash", append([]string{script, "--dir", f.dir, "--data", f.data}, args...)...)

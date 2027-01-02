@@ -37,6 +37,7 @@ func TestV6FixtureWrite(t *testing.T) {
 	for _, n := range []string{"kindi", "nightingale"} { // two more who work, so the list, the strip and the map have something to show
 		m.Rows[0].Workspaces[0].Agents = append(m.Rows[0].Workspaces[0].Agents, ProjectAgentRow{Name: n, Directory: "/work/" + n, Title: "Mend the " + n + " tests", Running: true, RunStarted: v6Clock.Add(-6 * time.Minute), LastRun: v6Clock})
 	}
+	m.Rows[0].Workspaces[0].ID = fit2WS
 	pages := map[string]string{"home": "/", "projects": "/projects", "project": "/projects/web", "agent": "/projects/web/main/shannon", "history": "/history", "settings": "/settings", "broken": "/projects/web/main/nobody"}
 	asset := regexp.MustCompile(`(?:href|src)="(/[^"#?]+\.(?:css|js|svg|woff2|png))"`)
 	fetched := map[string]bool{}
@@ -50,7 +51,16 @@ func TestV6FixtureWrite(t *testing.T) {
 		var src Source = NullSource{}
 		if state == "filled" {
 			o.Projects, o.History = quietPages{list: m, one: m}, &fakeHistory{read: multiDay()}
-			src = &fakeSource{rows: rows}
+			// the agent's page (V6-2) has its steps: a made-up session of the agent, read from a made-up record
+			rows = append(rows, fit2Session("11111111-1111-4111-8111-111111111111", "/srv/state/"+fit2WS+"/work/shannon", v6Clock))
+			tm := fit2Model()
+			for ri := range tm.Runs {
+				tm.Runs[ri].ExecutionID = "ex" + string(rune('a'+ri))
+				for i := range tm.Runs[ri].Items {
+					tm.Runs[ri].Items[i].Seq = int64(i + 1)
+				}
+			}
+			src = &trSource{fakeSource: &fakeSource{rows: rows}, model: tm}
 		} else {
 			o.Projects, o.History = quietPages{}, &fakeHistory{}
 		}
