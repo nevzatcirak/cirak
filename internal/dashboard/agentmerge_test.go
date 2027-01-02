@@ -91,7 +91,7 @@ func TestFit3OnlyARequestThatWaitsForThisAgentIsOffered(t *testing.T) {
 func TestFit3TheTitleIsASentenceAndARequestAloneOffersTheTab(t *testing.T) {
 	// no session of the agent is read, but a request waits: the tab is there, counted by the pull request's files
 	body := fit2Get(t, NullSource{}, fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi")
-	if !strings.Contains(body, `<a class="srow" href="/projects/login-keycloak/main/kindi?tab=changes"><span class="sname">Changes</span><span class="sval">3 files</span></a>`) {
+	if !strings.Contains(body, `">Changes</a></dt><dd>3 files</dd>`) {
 		t.Error("a waiting request does not offer the tab")
 	}
 	tab := fit2Get(t, NullSource{}, fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")

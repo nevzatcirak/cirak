@@ -33,6 +33,9 @@ doc.getElementById = id => id === 'pane' && !cfg.noPane ? pane : null;
 doc.importNode = n => { const c = new N(n.tag); c.id = n.id; c.hidden = false; if (n.id) c.setAttribute('id', n.id); return c; };
 doc.createElement = t => new N(t);
 let click = null;
+const links = {};
+const mk = href => { const a = new N('a'); a.setAttribute('href', href); a.href = href; return a; };
+doc.querySelector = () => cfg.first ? (links[cfg.first] = links[cfg.first] || mk(cfg.first)) : null;
 doc.addEventListener = (t, f) => { if (t === 'click') click = f; };
 function build(j) { const n = new N(j.tag); n.hidden = false; if (j.id) n.setAttribute('id', j.id); (j.kids || []).forEach(k => n.appendChild(build(k))); return n; }
 class DP { parseFromString(t) { const j = JSON.parse(t), r = new N('doc'); r.getElementById = id => id === 'content' && j.main ? build(j.main) : null; r.querySelectorAll = () => (j.scripts || []).map(s => { const x = new N('script'); x.setAttribute('src', s); return x; }); return r; } }
@@ -40,10 +43,10 @@ const fetchFn = (u, o) => { out.fetched.push({ u, redirect: o.redirect, cred: o.
 const win = { DOMParser: DP, location: { assign(u) { out.assigned.push(u); } }, cirakDash: cfg.core ? {} : undefined, matchMedia: q => { out.matchMediaQuery = q; return { matches: !!cfg.wide }; } };
 if (cfg.noMatchMedia) delete win.matchMedia;
 new Function('window', 'document', 'fetch', 'DOMParser', src)(win, doc, fetchFn, DP);
-const mk = href => { const a = new N('a'); a.setAttribute('href', href); a.href = href; return a; };
 (async () => {
   if (!click) { out.noHandler = true; console.log(JSON.stringify(out)); return; }
-  const links = {};
+  await new Promise(r => setTimeout(r, 5));
+  out.current = Object.values(links).filter(l => l.at['aria-current']).map(l => l.href);
   for (const step of cfg.steps) {
     const a = links[step.href] = links[step.href] || mk(step.href);
     click({ target: a, button: 0, defaultPrevented: false, preventDefault() { out.prevented++; } , ...(step.ev || {}) });
@@ -170,5 +173,23 @@ func TestTheCoreIsNotLoadedTwiceInThePane(t *testing.T) {
 	o := runPane(t, map[string]any{"wide": true, "core": true, "pages": map[string]any{"/signin": panePage()}, "steps": []any{paneClick("/signin", nil)}})
 	if strings.Contains(strings.Join(o.Scripts, " "), "/dashboard.js") || !strings.Contains(strings.Join(o.Scripts, " "), "/dashboard-signin.js") {
 		t.Errorf("%v", o.Scripts)
+	}
+}
+
+// LAYOUT-5 (#3145, D254): on a wide screen, when nobody has chosen, the first setting is open beside the list; on a phone nothing is fetched; a page that cannot be read leaves the page as it is (no jump away).
+func TestOnAWideScreenTheFirstSettingOpensByItselfAndOnAPhoneOrAFailureNothingHappens(t *testing.T) {
+	o := runPane(t, map[string]any{"wide": true, "first": "/signin", "pages": map[string]any{"/signin": panePage(), "/health": panePage()}, "steps": []any{}})
+	if len(o.Fetched) != 1 || o.Fetched[0].U != "/signin" || o.Prevented != 0 || len(o.Assigned) != 0 || o.PaneHidden || len(o.Current) != 1 || o.Current[0] != "/signin" {
+		t.Fatalf("the first setting is not open and marked: %+v", o)
+	}
+	o = runPane(t, map[string]any{"wide": true, "first": "/signin", "pages": map[string]any{"/signin": panePage(), "/health": panePage()}, "steps": []any{paneClick("/health", nil)}})
+	if len(o.Current) != 1 || o.Current[0] != "/health" {
+		t.Errorf("the chosen row is the only one marked: %v", o.Current)
+	}
+	if o = runPane(t, map[string]any{"wide": false, "first": "/signin", "pages": map[string]any{"/signin": panePage()}, "steps": []any{}}); len(o.Fetched) != 0 {
+		t.Errorf("a phone fetched %v", o.Fetched)
+	}
+	if o = runPane(t, map[string]any{"wide": true, "first": "/signin", "pages": map[string]any{}, "steps": []any{}}); len(o.Assigned) != 0 || !o.PaneHidden {
+		t.Errorf("a page that cannot be read moved the person: %+v", o)
 	}
 }

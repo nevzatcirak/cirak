@@ -9,36 +9,20 @@
 
 *Çırak* is Turkish for apprentice.
 
-> **Status:** release candidate for v0.1. Used every day by its maintainer; details may still change before the first release.
+> **Status:** release candidate for v0.1. Used every day by its maintainer; details may still change before the first release. The main way is Cirak in Docker, with its agents in containers running Claude Code, Chat and the console, for one person. Everything else is [experimental and off by default](#experimental-off-by-default).
 
 ## What you can do with it
 
 - **Hand out work in plain words.** Start an agent, ask how it is going, read what it did, send it back with a correction, all in one conversation.
 - **Keep every project in its own container**, once you choose the container runtime. Each workspace has the project's tools, its own limits, and a copy of the code for every agent, so agents do not step on each other.
 - **Work with the agents you already use.** Claude Code and OpenCode, with your own accounts.
-- **Get a pull request, not a pile of files.** When you ask, Cirak publishes an agent's work to a branch it names itself, `cirak/<workspace>/<agent>`, and opens a draft pull request. It never pushes to `main`.
+- **Get a pull request, not a pile of files.** When you ask, Cirak publishes an agent's work to a branch it names itself, like `feat/cirak-shop`, and opens a draft pull request. It never pushes to `main`.
 - **Keep it yours.** Cirak is a single program on your own server, with no database. Your code, your logins and your sessions stay there.
-- **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too. When you set it up, a workspace also opens in VS Code in the browser.
+- **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too.
 
 ## Install
 
-You need Linux (x86-64 or ARM64). On Windows, use [WSL2](docs/QUICKSTART.md#windows-wsl2). macOS builds are experimental.
-
-```sh
-curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/install.sh -o install.sh
-sh install.sh --version v0.1.0-rc.26
-```
-
-Until v0.1.0, put the newest tag from the [releases page](https://github.com/nevzatcirak/cirak/releases) in both places. From v0.1.0 on:
-
-```sh
-brew install nevzatcirak/tap/cirak
-npm install -g @nevzatcirak/cirak
-```
-
-## Install with Docker (experimental)
-
-Docker is the first way to run Cirak, and it is **experimental: no image is published yet** (the maintainer says when). With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak. **Replace `TAG` with the release tag whose notes name your image** (a tag, never `main`: the files must be the ones the image was made with):
+Docker is the main way to run Cirak; **no image is published yet** (the maintainer says when), so the steps below cannot be followed until one is. With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak. **Replace `TAG` with the release tag whose notes name your image** (a tag, never `main`: the files must be the ones the image was made with):
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/compose.filtered.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/.env.example
@@ -61,7 +45,24 @@ If the script stops with "docker-ce-rootless-extras has no installation candidat
 
 Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
 
-## First steps
+## Install on the host, without containers
+
+You need Linux (x86-64 or ARM64). On Windows, use [WSL2](docs/QUICKSTART.md#windows-wsl2). macOS builds are experimental.
+
+```sh
+TAG=$(curl -fsSL 'https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d'"' -f4)
+[ -n "$TAG" ] || echo "could not read the newest release from GitHub (rate limit?): try again later" >&2
+[ -n "$TAG" ] && curl -fsSL "https://github.com/nevzatcirak/cirak/releases/download/$TAG/install.sh" -o install.sh && sh install.sh --version "$TAG"
+```
+
+The first line asks GitHub for the newest release (`latest` skips release candidates). From v0.1.0 on:
+
+```sh
+brew install nevzatcirak/tap/cirak
+npm install -g @nevzatcirak/cirak
+```
+
+## First steps on the host
 
 ```sh
 cirak init      # answers a few questions and writes the configuration
@@ -73,6 +74,16 @@ cirak connect   # shows how to add the connector in Claude
 Then ask Claude: *"Which sessions do you see in Cirak?"*
 
 The [quickstart](docs/QUICKSTART.md) takes you through each step.
+
+## Experimental, off by default
+
+These are built in part, are not the way Cirak is meant to be run today, and stay off until you switch them on. Each line says what is missing.
+
+- **Kubernetes.** The manifests and the workspace provider exist and are tried against a test cluster, but Cirak itself has never run in one (the test uses a stand-in image), no image is published, and OpenCode sessions, the console's workspace pages, publishing and Archive and Delete are not built for it. [Cirak on Kubernetes](deploy/kubernetes/README.md)
+- **Your other machines.** Workspaces on another computer of yours: the listener and the link are built and tried against fakes only; placing work on a machine and the machine's own run loop are not built. Off in every release. [Machines](docs/deploy/MACHINES.md)
+- **Several users.** Cirak has one owner and refuses a second; who sees what for several people is designed, not built.
+- **OAuth for the connector.** Works against a test server, never tried against claude.ai; there is no approval page in the console and no dynamic client registration. The connector's token does the same job. [OAuth](docs/deploy/OAUTH.md)
+- **The editor in the browser.** A workspace's VS Code cannot open in a browser by any setting yet (three pieces are not built); a code-server of your own behind your proxy, and the attach extension, have not been tried against a live one. [The editor](docs/deploy/EDITOR_LIVE.md)
 
 ## Guides
 

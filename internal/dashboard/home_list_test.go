@@ -44,14 +44,11 @@ func TestTheTableListsEveryAgentWorkingFirstThenWhatSleepsThenByTheLastChange(t 
 	if got := strings.Join(names, " "); got != "Kindi/Working Sinan/Stopped Hopper/Finished" || total != 3 || more != "" {
 		t.Errorf("rows %q total %d more %q", got, total, more)
 	}
-	if len(filters) != 3 || filters[0].Text != "All agents" || !filters[0].Current || filters[1].Text != "portal" || filters[2].Text != "shop" || filters[2].Href != "/?project=shop" {
+	if len(filters) != 3 || filters[0].Text != "All" || !filters[0].Current || filters[1].Text != "portal" || filters[2].Text != "shop" || filters[2].Href != "/?project=shop" {
 		t.Errorf("filters %+v", filters)
 	}
 	if rows[2].Job != "Fix the cart total on the checkout page when a coupon is used" || rows[1].Job != "No job yet" || !rows[1].NoJob || rows[1].Kind != "Architecture" { // MERGE-2731 (#2968): the craft as a word, capital first, as beside the name elsewhere
 		t.Errorf("job/kind: %+v %+v", rows[2], rows[1])
-	}
-	if rows[1].Work != "" {
-		t.Errorf("the work cell says something that is not known: %q", rows[1].Work)
 	}
 }
 
@@ -136,8 +133,7 @@ func TestTheRenderedTableIsARealTableOfLinksInBothLanguagesAndEscapesWhatAgentsS
 	if j := strings.Index(tb, "</section>"); j > 0 {
 		tb = tb[:j]
 	}
-	for _, want := range []string{`<table class="ht">`, `<th scope="col">Agent</th>`, `<th scope="col">Project</th>`, `<th scope="col">Its job</th>`, `<th scope="col">State</th>`, `<th scope="col">Its work</th>`, `<th scope="col">When</th>`,
-		`<th scope="row" class="ht-agent">`, `<a href="/projects/shop/main/kindi">Kindi</a>`, `aria-current="page"`, `<nav class="ht-filter" aria-label="Projects">`, `data-loc="day"`} {
+	for _, want := range []string{`<ul class="hrows ht-rows">`, `<a class="hrow ht-row" href="/projects/shop/main/kindi">`, `<span class="hrow-name">Kindi</span>`, `<span class="ht-proj-n" title="shop">shop</span>`, `<span class="ht-job`, `<span class="ht-state`, `aria-current="page"`, `<nav class="ht-filter" aria-label="Projects">`, `data-loc="day"`} {
 		if !strings.Contains(tb, want) {
 			t.Errorf("the table lacks %q", want)
 		}
@@ -145,7 +141,7 @@ func TestTheRenderedTableIsARealTableOfLinksInBothLanguagesAndEscapesWhatAgentsS
 	if strings.Contains(tb, "<script>") || strings.Contains(tb, "onclick") || strings.Contains(tb, "<button") {
 		t.Errorf("the table holds markup an agent wrote or a control only a mouse can press:\n%s", tb)
 	}
-	if n := strings.Count(tb, "<tr>"); n != 4 { // the head row and three agents
+	if n := strings.Count(tb, `<li><a class="hrow ht-row"`); n != 3 { // three agents
 		t.Errorf("%d rows", n)
 	}
 	// Turkish through the catalogue
@@ -156,7 +152,7 @@ func TestTheRenderedTableIsARealTableOfLinksInBothLanguagesAndEscapesWhatAgentsS
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	r := w.Body.String()
-	for _, want := range []string{`<th scope="col">Ajan</th>`, `<th scope="col">Proje</th>`, `<th scope="col">İşi</th>`, "Henüz bir iş yok", "Çalışıyor"} {
+	for _, want := range []string{"Henüz bir iş yok", "Çalışıyor"} {
 		if !strings.Contains(r, want) {
 			t.Errorf("the Turkish table lacks %q", want)
 		}
@@ -199,8 +195,8 @@ func TestHomeWith200AgentsDrawsFastAndHoldsFiftyRows(t *testing.T) {
 	start := time.Now()
 	b := fitGet(h, "/")
 	d := time.Since(start)
-	t.Logf("Home with 200 agents: %v, %d bytes, %d rows", d, len(b), strings.Count(b, `class="ht-agent"`))
-	if n := strings.Count(b, `class="ht-agent"`); n != maxHomeRows {
+	t.Logf("Home with 200 agents: %v, %d bytes, %d rows", d, len(b), strings.Count(b, `class="hrow ht-row"`))
+	if n := strings.Count(b, `class="hrow ht-row"`); n != maxHomeRows {
 		t.Errorf("%d rows", n)
 	}
 	if d > 2*time.Second {
@@ -354,7 +350,7 @@ func TestTheJobCellOfTheTableNeverShowsAPath(t *testing.T) {
 // ellipsis past a bound, the full name in the title), the columns take what their words need, and the kind of work under an agent's name is one line.
 func TestAProjectNameInTheTableNeverBreaksInsideAWord(t *testing.T) {
 	b := hlHandler(hlModel())
-	if !strings.Contains(b, `<td class="ht-proj" title="shop"><span class="ht-proj-n">shop</span></td>`) {
+	if !strings.Contains(b, `<span class="ht-proj-n" title="shop">shop</span>`) {
 		t.Errorf("the project cell carries its full name in the title, and the name stands in an inner element that holds the bound")
 	}
 	css := mustAsset(t, "assets/dashboard.css")
@@ -375,10 +371,10 @@ func TestAProjectNameInTheTableNeverBreaksInsideAWord(t *testing.T) {
 			t.Errorf("the rule of the project name lacks %q: %s", want, rule)
 		}
 	}
-	if strings.Contains(rules, ".ht-proj {") || strings.Contains(rules, "td:nth-child(2)") {
-		t.Error("a rule sits on the table cell of the project: a browser may ignore its max-width")
+	if strings.Contains(rules, ".ht-proj {") || strings.Contains(rules, "td:nth-child(2)") || strings.Contains(rules, ".ht {") {
+		t.Error("a rule sits on a table cell: the table is gone (LAYOUT-3, #3119)")
 	}
-	for _, want := range []string{"table-layout: auto", ".ht-kind { display: block; white-space: nowrap"} {
+	for _, want := range []string{".ht-kind { display: block; white-space: nowrap"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the table's rules lack %q", want)
 		}

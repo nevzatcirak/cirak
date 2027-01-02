@@ -3,7 +3,6 @@ package dashboard
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 // AGENT-PAGE item 4 (task #2720, D212): the kind of work beside the name wherever an agent is listed: Home, a project, History (G-Project: "Kindi Security"). In English, as the
@@ -25,12 +24,4 @@ func TestTheKindOfWorkIsBesideTheNameOnAProjectAndOnHome(t *testing.T) {
 	if p := fit2Get(t, NullSource{}, m, Options{}, "/projects/login-keycloak"); !strings.Contains(p, `<span class="sname">Atlas</span><span class="akind">Agent</span>`) {
 		t.Error("a name that is not a craft's has no kind \"Agent\"")
 	}
-}
-
-func TestTheKindOfWorkIsBesideTheNameInHistory(t *testing.T) {
-	for _, lang := range []string{"en", "tr"} {
-		b := histGetLang(t, &fakeHistory{read: histEntries()}, histRows, "/history", lang)
-		wantAll(t, "History "+lang, b, `<span class="sname">Kindi</span>`+kindSecurity)
-	}
-	_ = time.Second
 }

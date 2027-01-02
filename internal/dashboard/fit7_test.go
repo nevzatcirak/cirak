@@ -38,7 +38,7 @@ func TestFit7TheMergeCardSaysOneSentenceAndFoldsTheRest(t *testing.T) {
 
 func TestFit7AProjectsWaitingRequestIsTheYellowRowWithMergeAtTheRight(t *testing.T) {
 	b := fitGet(fitHandler(), "/projects/cirak")
-	if !strings.Contains(b, `<a class="arow arow--ask" href="/projects/cirak/stuck-worker/hopper?tab=changes">`) || !strings.Contains(b, `<span class="sname">Hopper</span><span class="akind" lang="en">Fixes</span><span class="label">Pull request, all checks passed</span></span><span class="sval">Merge</span></a>`) {
+	if !strings.Contains(b, `<a class="arow arow--ask arow--wait" href="/projects/cirak/stuck-worker/hopper?tab=changes">`) || !strings.Contains(b, `<span class="sname">Hopper</span><span class="akind" lang="en">Fixes</span><span class="label">Pull request, all checks passed</span></span><span class="sval">Merge</span></a>`) {
 		t.Error("Hopper's row is not the one that opens the Changes tab with Merge at the right")
 	}
 	if strings.Count(b, "arow--ask") != 1 {
@@ -133,30 +133,6 @@ func TestFitFinalTheMergeCardPiecesAreTheSameOnHomeAndOnChanges(t *testing.T) {
 
 // FIT-FINAL: a bar too short for its words shows none. The server cannot know the width of the lane, so every word of a bar starts hidden (no script: no words, never cut ones, the
 // list below has them) and the script shows exactly those whose whole text fits the segment, again on a resize and when the font has loaded.
-func TestFitFinalTheWordsOfABarStartHiddenAndTheScriptShowsOnlyWholeOnes(t *testing.T) {
-	body := fitGet(fitHandler(), "/history")
-	n := strings.Count(body, `<text class="hseg-words"`)
-	if n == 0 || n != strings.Count(body, `<text class="hseg-words" visibility="hidden" `) {
-		t.Errorf("%d bar words, %d of them hidden at the start", n, strings.Count(body, `visibility="hidden" x="6"`))
-	}
-	js := mustAsset(t, "assets/dashboard-time.js")
-	for _, want := range []string{"getComputedTextLength()+12>", "getBoundingClientRect().width", "'hidden':'visible'", "addEventListener('resize',b)", "fonts.ready.then(b)"} {
-		if !strings.Contains(js, want) {
-			t.Errorf("the script lacks %q", want)
-		}
-	}
-	// the day line and "Another day" are one row; the open picker takes its own row
-	if !strings.Contains(body, `<div class="hist-meta"><p class="label hist-date"`) || !strings.Contains(body, `</form></details></div>`) {
-		t.Error("the day and Another day are not one row")
-	}
-	css := mustAsset(t, "assets/dashboard.css")
-	for _, want := range []string{".hist-meta { display: flex; flex-wrap: wrap; align-items: baseline;", ".hist-pick[open] { flex-basis: 100%; }", "font: inherit; padding: 0 var(--space-3); cursor: pointer; border-radius: var(--space-2); }"} {
-		if !strings.Contains(css, want) {
-			t.Errorf("the stylesheet lacks %q", want)
-		}
-	}
-}
-
 // FIT-FINAL: an agent's page has no white strip: the tinted block starts right under the header (the main's top padding goes) and runs to the page's side margins, which are 6 % of the
 // width (at least 1 rem) like the frame's.
 func TestFitFinalTheAgentsTintedBlockHasNoWhiteStripAroundIt(t *testing.T) {

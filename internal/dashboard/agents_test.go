@@ -40,35 +40,6 @@ func section(body, id string) string {
 	return rest
 }
 
-func TestAgentWorkspaceOverviewIsApartFromRepositories(t *testing.T) {
-	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), agentC), "/history")
-	agents, repos := section(body, "h-agents"), section(body, "h-repos")
-	if !strings.Contains(agents, "Worker C") || !strings.Contains(agents, "cirak") {
-		t.Fatalf("Agents section lacks the workspace:\n%s", agents)
-	}
-	if !strings.Contains(agents, `title="/srv/w/c"`) {
-		t.Errorf("the agent row does not carry its path")
-	}
-	if strings.Contains(agents, "repo work") || strings.Contains(agents, "/srv/w/repo") {
-		t.Errorf("a repository leaked into Agents")
-	}
-	if strings.Contains(repos, `title="/srv/w/c"`) || strings.Contains(repos, "Worker C") {
-		t.Errorf("the agent workspace is listed under Repositories:\n%s", repos)
-	}
-	// exact match: a session below or above the workspace is a repository session, not an agent
-	for _, p := range []string{"/srv/w/c/sub", "/srv/w/repo"} {
-		if !strings.Contains(repos, p) {
-			t.Errorf("%s missing from Repositories", p)
-		}
-	}
-	if strings.Contains(agents, "/srv/w/c/sub") {
-		t.Errorf("a prefix match put a session below the workspace into Agents")
-	}
-	if strings.Index(body, `id="h-agents"`) > strings.Index(body, `id="h-repos"`) {
-		t.Errorf("Agents must come before Repositories")
-	}
-}
-
 func TestAgentWorkspacesAbsentChangesNothing(t *testing.T) {
 	_, with, _ := v2Get(t, agentHandler(agentRowsFixture()), "/history")
 	_, sess, _ := v2Get(t, agentHandler(agentRowsFixture()), "/sessions")
@@ -220,14 +191,3 @@ func TestAgentWorkspaceRegionsHaveDistinctNames(t *testing.T) {
 }
 
 // R1238-FIX-1 P3-3: the configured harness hint does not replace the real harness of a workspace's sessions in the Overview.
-func TestAgentWorkspaceHintDoesNotHideTheRealHarness(t *testing.T) {
-	ws := AgentWorkspace{Path: "/srv/w/c", Label: "Worker C", Harness: "opencode"} // the session in /srv/w/c is claudecode
-	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/history")
-	sec := section(body, "h-agents")
-	if sec == "" {
-		t.Fatalf("no Agents section:\n%s", body)
-	}
-	if !strings.Contains(sec, "Claude Code") {
-		t.Errorf("the real harness (Claude Code) is not shown:\n%s", sec)
-	}
-}

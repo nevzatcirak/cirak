@@ -22,13 +22,19 @@
       }
     }
   }
+  function open(a, auto) {
+    fetch(a.href, { credentials: 'same-origin', redirect: 'error', headers: { Accept: 'text/html' } }).then(function (r) {
+      if (!r.ok) { throw new Error('status'); }
+      return r.text();
+    }).then(function (t) { show(a, new window.DOMParser().parseFromString(t, 'text/html')); }).catch(function () { if (!auto) { window.location.assign(a.href); } });
+  }
   doc.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[data-pane]') : null;
     if (!a || !wide.matches || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
     e.preventDefault();
-    fetch(a.href, { credentials: 'same-origin', redirect: 'error', headers: { Accept: 'text/html' } }).then(function (r) {
-      if (!r.ok) { throw new Error('status'); }
-      return r.text();
-    }).then(function (t) { show(a, new window.DOMParser().parseFromString(t, 'text/html')); }).catch(function () { window.location.assign(a.href); });
+    open(a, false);
   });
+  // LAYOUT-5 (D254): on a wide screen nobody has chosen yet, the first setting is open beside the list (a failure leaves the page as it is)
+  var first = doc.querySelector('a[data-pane]');
+  if (first && wide.matches && !cur) { open(first, true); }
 }());

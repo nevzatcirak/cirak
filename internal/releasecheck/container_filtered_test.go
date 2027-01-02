@@ -36,8 +36,8 @@ func pathsUnder(m map[string]string, prefix string) []string {
 
 func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *testing.T) {
 	m, src := filteredScalars(t)
-	if !strings.Contains(src, "experimental, not supported, not shipped") {
-		t.Error("the file does not say it is experimental, not supported and not shipped")
+	if !strings.Contains(src, mainWay) {
+		t.Error("the file does not say what the main way is (EXP-FIX, D257)")
 	}
 	for k := range m {
 		if strings.HasPrefix(k, "services.") {

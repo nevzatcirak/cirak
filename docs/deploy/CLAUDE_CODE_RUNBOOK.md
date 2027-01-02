@@ -4,8 +4,8 @@
 
 **Status: reference only. The operator-run R6 live acceptance of ADR-021 slices 3 and 5 is
 complete (2026-11-21; §7a and `docs/evidence/R6_EVIDENCE_2026-11-21.md`): the hostile-root
-credential canary passed in run 3 (item 1).** The adapter is still not wired into the Bridge
-(`claudecode:` session IDs are refused "not enabled"). The steps below are for the operator; the
+credential canary passed in run 3 (item 1).** The adapter is wired into the Bridge since
+then (`cmd/cirak/claude.go`); a `claudecode:` session ID is refused "not enabled" only while `harness.claude` is off. The steps below are for the operator; the
 Bridge, its tests and its authors perform none of them.
 
 ## 0. Preconditions

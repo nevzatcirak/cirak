@@ -1,4 +1,4 @@
-# Status: experimental, not supported, not shipped (ADR-038 A17, FIX-2491). The WORKSPACE PART of compose.filtered.yaml, for a ROOTLESS daemon: use the two files together,
+# Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes. No image is published yet (ADR-038 A17, FIX-2491). The WORKSPACE PART of compose.filtered.yaml, for a ROOTLESS daemon: use the two files together,
 #   docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 # It changes two things and nothing else (the parts: see below). (1) `cirak-init` gets the flags that write the workspace part into config.json at the first start (the provider, your templates file, the
 # state tree, the artifact directory, the filter's socket, and the uid of YOUR rootless daemon: D189, the filter's own word is never taken). (2) `cirak` mounts the state tree at the

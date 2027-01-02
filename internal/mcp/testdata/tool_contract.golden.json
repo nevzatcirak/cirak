@@ -1306,6 +1306,12 @@
                     "string"
                   ]
                 },
+                "monitor_until": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
                 "out_of_memory": {
                   "additionalProperties": false,
                   "properties": {
@@ -1702,6 +1708,12 @@
                     },
                     "files": {
                       "type": "integer"
+                    },
+                    "includes_branch_change": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -1714,6 +1726,9 @@
                     "null",
                     "object"
                   ]
+                },
+                "edits_note": {
+                  "type": "string"
                 },
                 "ended_at": {
                   "type": [
@@ -1847,6 +1862,25 @@
                 },
                 "tool_calls_more": {
                   "type": "integer"
+                },
+                "tool_edits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "edits": {
+                      "type": "integer"
+                    },
+                    "files": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "edits",
+                    "files"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "updated_at": {
                   "type": [
@@ -2158,6 +2192,12 @@
               "type": "string"
             },
             "monitor_ended_at": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "monitor_until": {
               "type": [
                 "null",
                 "string"
@@ -3495,6 +3535,12 @@
               "type": "string"
             },
             "monitor_ended_at": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "monitor_until": {
               "type": [
                 "null",
                 "string"
@@ -5987,6 +6033,12 @@
                 "string"
               ]
             },
+            "monitor_until": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
             "out_of_memory": {
               "additionalProperties": false,
               "properties": {
@@ -6607,6 +6659,12 @@
                   "type": "string"
                 },
                 "monitor_ended_at": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "monitor_until": {
                   "type": [
                     "null",
                     "string"

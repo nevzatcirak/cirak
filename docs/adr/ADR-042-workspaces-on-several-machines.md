@@ -1,6 +1,6 @@
 # ADR-042: Workspaces on several machines of the person, under one Cirak (D131)
 
-Date: 2026-12-26. Status: **PROPOSED** (task #1937, MACHINES; a record only: **no code, nothing built**). It answers D131 (the maintainer, 26 Dec: "Cirak has one user today and will need several; one server will not
+Date: 2026-12-26. Status: **PROPOSED** (task #1937, MACHINES; a record only: **no code, nothing built** when it was written; **built since, in part:** the loopback listener, the registry, pairing by code and the node form: `docs/deploy/MACHINES.md`, ADR-042 A2; placing work on a machine and the node's run loop are not built); off in every release). It answers D131 (the maintainer, 26 Dec: "Cirak has one user today and will need several; one server will not
 have the resources ... a person can use the server's share and also machines of their own ... design it for one user now, so that several users fit later") and his answers (the first machine is his **Mac**,
 then **Windows**; everything is managed from the console and the person says there which machine is active; every person enters their own accounts), and it takes in D128 (agents of one project share a workspace and can be split),
 D129 (limits per project) and D130 (a stack of several projects) as constraints. It changes **no D-item**; the questions for the maintainer are in section 12. Facts are marked **VERIFIED** (read in the code of

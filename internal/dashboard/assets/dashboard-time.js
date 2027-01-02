@@ -8,11 +8,11 @@ function r(s,o){var x=D(s,o);return x&&x+', '+f(s,o);}
 function y(s,o){var x=D(s,o);return x&&x[0].toUpperCase()+x.slice(1);}
 g=(x,n)=>x.getAttribute(n);
 function a(s){return[...d.querySelectorAll(s)];}
-function b(){a('.hseg-words').forEach(t=>t.setAttribute('visibility',t.getComputedTextLength()+12>t.parentNode.getBoundingClientRect().width?'hidden':'visible'));}
 a('time[data-loc]').concat(a('[data-at]')).forEach(function(x){k=g(x,'data-loc');v=(k==='dt'?r:k==='day'?y:f)(g(x,'datetime')||g(x,'data-at'),x);v&&(x.textContent=v);});
 a('[data-utc]').forEach(x=>x.hidden=true);
 e=d.querySelector('[data-utc-day]');
 v=e&&f(g(e,'data-utc-day'),e);
 if(v){e.textContent=g(e,'data-date')+(new Date().getTimezoneOffset()?', '+(W.yourtime||'from {0} to {1} your time').replace(/\{\d\}/g,v):'');}
-b();window.addEventListener('resize',b);d.fonts&&d.fonts.ready.then(b);
+k=d.querySelector('[data-hist]');e=location.search;try{v=Intl.DateTimeFormat().resolvedOptions().timeZone}catch(x){}
+k&&!g(k,'data-tz')&&!e.includes('tz=')&&v&&v!='UTC'&&location.replace(e+(e?'&':'?')+'tz='+encodeURIComponent(v));
 })();

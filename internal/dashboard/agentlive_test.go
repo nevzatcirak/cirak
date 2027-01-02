@@ -33,7 +33,7 @@ func TestTheAgentsOwnLiveMapStandsUnderItsJobAboveWhatItDid(t *testing.T) {
 		`<script type="application/json" id="live-words">`,
 		`<p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p>`,
 		`<link rel="stylesheet" href="/dashboard-live.css">`)
-	order := []string{`<header class="agent-head">`, `Its job, from Chat`, `class="label agent-tools"`, `id="agent-live"`, `id="al-feed"`, `What it said last`, `class="arun"`, `<aside class="agent-aside"`}
+	order := []string{`<header class="agent-head">`, `Its job, from Chat`, `id="agent-live"`, `id="al-feed"`, `What it said last`, `class="arun"`, `<aside class="agent-aside"`}
 	last := -1
 	for _, o := range order {
 		i := strings.Index(b, o)
@@ -66,23 +66,36 @@ func TestTheAgentsOwnLiveMapStandsUnderItsJobAboveWhatItDid(t *testing.T) {
 	}
 }
 
-func TestToolModelAndMachineStandUnderTheJobAndAnUnknownModelIsAbsent(t *testing.T) {
+// LAYOUT-5 (#3145, D254): tool, model and machine are rows of the facts at the end (no line above the map); one that is not known has no row.
+func TestToolModelAndMachineAreRowsOfTheFactsAndAnUnknownModelIsAbsent(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		o    Options
-		want string
+		want []string
+		not  []string
 	}{
-		{"all known", Options{Live: agentLiveBoard("claude-sonnet-4-5-20250929"), LiveMachine: "box-1"}, `<p class="label agent-tools">Claude Code · Sonnet 4.5 · box-1</p>`},
-		{"the run named no model", Options{Live: agentLiveBoard(""), LiveMachine: "box-1"}, `<p class="label agent-tools">Claude Code · box-1</p>`},
-		{"no live source, no machine", Options{}, `<p class="label agent-tools">Claude Code</p>`},
+		{"all known", Options{Live: agentLiveBoard("claude-sonnet-4-5-20250929"), LiveMachine: "box-1"}, []string{`<dt>Tool</dt><dd>Claude Code</dd>`, `<dt>Model</dt><dd>Sonnet 4.5</dd>`, `<dt>Machine</dt><dd>box-1</dd>`}, nil},
+		{"the run named no model", Options{Live: agentLiveBoard(""), LiveMachine: "box-1"}, []string{`<dt>Tool</dt><dd>Claude Code</dd>`, `<dt>Machine</dt><dd>box-1</dd>`}, []string{"<dt>Model</dt>"}},
+		{"no live source, no machine", Options{}, []string{`<dt>Tool</dt><dd>Claude Code</dd>`}, []string{"<dt>Model</dt>", "<dt>Machine</dt>"}},
 	} {
 		b := fit2Get(t, fit2Source(wideModel()), wideProjects(), c.o, "/projects/login-keycloak/main/kindi")
-		if !strings.Contains(b, c.want) {
-			i := strings.Index(b, "agent-tools")
-			t.Errorf("%s: want %s, got %q", c.name, c.want, b[max(0, i-20):min(len(b), i+120)])
+		for _, w := range c.want {
+			if !strings.Contains(b, w) {
+				t.Errorf("%s: lacks %s", c.name, w)
+			}
 		}
-		if strings.Count(b, "agent-tools") != 1 {
-			t.Errorf("%s: one line of tool, model and machine", c.name)
+		for _, w := range c.not {
+			if strings.Contains(b, w) {
+				t.Errorf("%s: has %s", c.name, w)
+			}
+		}
+		for _, w := range []string{"agent-tools", `class="agent-in"`} {
+			if strings.Contains(b, w) {
+				t.Errorf("%s: the line above the map (%s) is still there", c.name, w)
+			}
+		}
+		if n := strings.Count(b, "<dt>Project</dt>") + strings.Count(b, "<dt>Workspace</dt>") + strings.Count(b, "<dt>Branch</dt>"); n < 2 {
+			t.Errorf("%s: project, workspace and branch are rows of the facts", c.name)
 		}
 	}
 }

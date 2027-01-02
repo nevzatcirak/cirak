@@ -141,41 +141,6 @@ func TestTheSessionsPageFiltersAndSaysSo(t *testing.T) {
 	}
 }
 
-func TestTheOverviewLinksCarryTheArchivedFlagAndOnlyRealTargets(t *testing.T) {
-	now := time.Now()
-	end := now.Add(-time.Minute)
-	src := &fakeSource{
-		rows: []Session{{Harness: "opencode", ID: "ses_a", Title: "alpha", Root: "/srv/a", State: "running", LastActivity: now}},
-		execs: []Execution{
-			{ID: "e1", State: "running", Started: now.Add(-time.Minute), Updated: now, Current: true, SessionID: "opencode:ses_a"},
-			{ID: "e2", State: "completed", Started: now.Add(-3 * time.Minute), Updated: end, Ended: &end, SessionID: "opencode:ses_a"},
-		},
-	}
-	h := NewHandler(src, nil)
-	_, plain, _ := fetch(h, "/history")
-	_, arch, _ := fetch(h, "/history?archived=1")
-	k := RepoKey("/srv/a")
-	for _, want := range []string{`href="/sessions?state=running"`, `href="/sessions?repo=` + k + `"`, `href="/sessions?repo=` + k + `&amp;state=running"`, `href="/executions"`} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("the Overview has no %s", want)
-		}
-	}
-	for _, want := range []string{`href="/sessions?archived=1&amp;state=running"`, `href="/sessions?archived=1&amp;repo=` + k + `"`, `href="/executions?archived=1"`} {
-		if !strings.Contains(arch, want) {
-			t.Errorf("the archived Overview has no %s", want)
-		}
-	}
-	// a legend item with no executions is not a link (nothing to open)
-	if strings.Contains(plain, `ob-swatch ob-failed`) && strings.Contains(plain, `<a class="ob-link" href="/executions"><span class="ob-swatch ob-failed"`) {
-		t.Error("a legend item with a zero count is a link")
-	}
-	// the JSON twin does not carry the links
-	_, js, _ := fetch(h, "/api/state/overview")
-	if strings.Contains(js, "/sessions?") {
-		t.Errorf("the overview JSON twin carries a filter link: %s", js)
-	}
-}
-
 func TestAChipOfAWordThatIsNotAStateFilterIsNotALink(t *testing.T) {
 	k := RepoKey("/srv/a")
 	for _, w := range []string{"completed", "failed", "submitting", "archived", "interrupted", ""} {

@@ -134,6 +134,51 @@ type noProjectRow struct{ Name, Href, State string }
 type projCard struct {
 	Name, Href, Remote, State string
 	Summary                   string
+	Line, Dot                 string     // LAYOUT-4 (D254 point 8): one line on its state, and the class of the dot before it ("" when asleep)
+	Faces                     []cardFace // the faces of its agents, a few
+}
+
+type cardFace struct{ Src, Letter string }
+
+const maxCardFaces = 3
+
+// projectFaces are the faces of a project's first agents.
+func projectFaces(row ProjectPageRow) (faces []cardFace) {
+	for _, w := range row.Workspaces {
+		for _, a := range w.Agents {
+			if len(faces) < maxCardFaces {
+				src, letter := agentFace(strings.ToLower(a.Name))
+				faces = append(faces, cardFace{src, letter})
+			}
+		}
+	}
+	return faces
+}
+
+// projectLine is the one line under a project's name in the list (D254 point 8): it waits for you, N agents work, or it sleeps.
+func projectLine(l i18n.Lang, row ProjectPageRow) (line, dot string, faces []cardFace) {
+	if st := projectStateText(l, row.State); st != "" { // a clone that failed and the like: the state is the line
+		return st, "prj-waits", projectFaces(row)
+	}
+	faces = projectFaces(row)
+	waits, works := false, 0
+	for _, w := range row.Workspaces {
+		for _, a := range w.Agents {
+			if a.Waiting {
+				waits = true
+			}
+			if a.Running {
+				works++
+			}
+		}
+	}
+	switch {
+	case waits:
+		return l.T("proj.line.waits"), "prj-waits", faces
+	case works > 0:
+		return l.N("proj.line.works", works), "prj-works", faces
+	}
+	return l.T("proj.line.asleep"), "", faces
 }
 
 type projOne struct {
@@ -393,8 +438,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					if !projectName(row.Name) {
 						continue
 					}
+					line, dot, faces := projectLine(l, row)
 					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(l, row.State),
-						Summary: listCounts(l, row, d.now())})
+						Summary: listCounts(l, row, d.now()), Line: line, Dot: dot, Faces: faces})
 				}
 				v.Empty = len(v.Cards) == 0
 				v.Frame = d.frameFor(r.Context(), l, m, "", "", "") // AGENT-WIDE item 5
@@ -421,10 +467,12 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="/dashboard.css">{{if .LiveScript}}
+<link rel="stylesheet" href="/dashboard.css">{{if not .Arch}}
+<link rel="stylesheet" href="/dashboard-layout.css">{{end}}{{if not (or .One .Agent .Note)}}<link rel="stylesheet" href="/dashboard-days.css">{{end}}{{if .LiveScript}}
 <link rel="stylesheet" href="/dashboard-live.css">{{end}}
 <script src="/theme.js"></script>{{with words .Lang}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
+<link rel="stylesheet" href="/look.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
@@ -452,19 +500,18 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{end}}{{$open := .Open}}
 {{with .Work}}{{if .Changes}}<ul class="hrows agent-rows agent-files" aria-label="{{t $.Lang "agent.changedFiles"}}">{{range $i, $c := .Changes}}{{if and $open (eq $open.Index $i)}}<li class="hrow hrow-open" aria-current="true">{{with $open}}<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">{{.Path}}</h2>{{if .Own}}<p class="label">{{t $.Lang "agent.own"}}{{if .Commit}}{{t $.Lang "agent.own.commit"}} <code>{{.Commit}}</code>{{t $.Lang "agent.own.commit.after"}}{{end}}</p>{{else if .Differs}}<p class="label">{{t $.Lang "agent.pushed"}} <code>{{.Commit}}</code>{{t $.Lang "agent.pushed.after"}}</p>{{end}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{if .Lines}}<pre class="diff" tabindex="0" aria-label="{{t $.Lang "agent.linesOf" .Path}}">{{range .Lines}}<span class="{{.Class}}">{{if .Gap}}<span class="visually-hidden">{{.Words}}</span>{{else}}<span class="mk">{{.Mark}}</span><span class="tx">{{.Text}}</span>{{end}}</span>{{end}}</pre>{{end}}{{range .Notes}}<p class="label">{{.}}</p>{{end}}</section>{{end}}</li>{{else}}<li class="hrow">{{if $c.Href}}<a class="hrow-text" href="{{$c.Href}}">{{$c.Path}}</a>{{else}}<span class="hrow-text">{{$c.Path}}</span>{{end}}{{if $c.Value}}<span class="hrow-when">{{$c.Value}}</span>{{end}}</li>{{end}}{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{t $.Lang "agent.moreFiles" .ChangesMore}}</p>{{end}}{{end}}
 {{else}}<div class="agent-grid"><div class="agent-mid"><div class="agent-top"><p class="back"><a href="{{.ProjectHref}}">{{.Project}}</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-in">{{t $.Lang "agent.row.project"}} <a href="{{.ProjectHref}}">{{.Project}}</a> · {{t $.Lang "agent.row.workspace"}} <a href="{{.WorkspaceHref}}">{{.Workspace}}</a></p><p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
-<ul class="srows agent-facts"><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.project"}}</span><span class="sval"><a href="{{.ProjectHref}}">{{.Project}}</a></span></div></li><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.workspace"}}</span><span class="sval">{{.Workspace}}</span></div></li>{{if .ChangesLabel}}<li><a class="srow" href="{{.Href}}?tab=changes"><span class="sname">{{t $.Lang "agent.changes"}}</span><span class="sval">{{.ChangesCount}}</span></a></li>{{end}}</ul>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div>{{if not .Tab}}{{if or .EditorHref .Acts .ArchiveHref .Say}}<footer class="agent-acts">{{with .Say}}<button class="btn btn--primary" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "agent.chat"}}</button>{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}" data-sheet="{{t $.Lang "sheet.close"}}"{{if .ProjectHref}} data-back="{{.ProjectHref}}"{{end}}>{{t $.Lang "arch.link"}}</a>{{end}}</footer>{{end}}{{end}}</header></div>
 {{if .WorkIs}}<section class="agent-work agent-work--phone">` + agentWorkBlock + `</section>
-{{end}}{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if .JobISO}}, <time datetime="{{.JobISO}}" data-loc="dt">{{.JobWhen}}</time>{{end}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}{{with .Tools}}<p class="label agent-tools">{{.}}</p>{{end}}{{if .Live}}
+{{end}}{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if .JobISO}}, <time datetime="{{.JobISO}}" data-loc="dt">{{.JobWhen}}</time>{{end}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}{{if .Live}}
 <section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="{{.Href}}" hidden><h2 id="h-alive" class="agent-h">{{t $.Lang "live.h"}}</h2><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t $.Lang "live.agent.aria" .Name}}"></svg></div><p id="al-now"></p><p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p><div id="al-latest" hidden><h3 class="agent-h">{{t $.Lang "live.latest"}}</h3><ul id="al-feed"></ul></div><script type="application/json" id="live-words">{{liveWords $.Lang}}</script></section>{{end}}
-{{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p><p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "home.say.copy"}}</button></p></section>{{end}}
+{{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p></section>{{end}}
 {{with .Work}}{{if .Memory}}<p class="agent-oom" role="status">{{.Memory}} <a href="{{$.Agent.ProjectHref}}#pl-limits">{{t $.Lang "proj.limits"}}</a></p>{{end}}{{if .Answer}}<section class="agent-said"><h2 class="agent-h">{{t $.Lang "agent.saidLast"}}</h2><p>{{.Answer}}</p></section>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{if .Steps}}<details class="drow agent-did"><summary><span class="sname">{{tn $.Lang "agent.didN" .Calls}}</span></summary><ul class="hrows agent-rows" aria-label="{{t $.Lang "agent.tab.did"}}">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul></details>{{end}}{{end}}
 {{with .Work}}{{if .Runs}}<section class="arun" aria-labelledby="h-runs"><h2 id="h-runs" class="agent-h">{{t $.Lang "agent.tab.did"}}</h2><ol class="arun-rows">{{range .Runs}}<li><span class="arun-when">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="dt">{{.When}}</time>{{end}}</span><span class="arun-what">{{if .Line}}<span class="arun-line">{{.Line}}</span>{{else}}<span class="arun-known">{{.Known}}</span>{{end}}</span><span class="arun-size">{{.Size}}</span></li>{{end}}</ol></section>
 {{end}}{{end}}{{with .Why}}<section class="agent-why"><h2 class="agent-h">{{t $.Lang "agent.whyName" $.Agent.Name}}</h2><p>{{.}}</p></section>{{end}}
-</div><aside class="agent-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{if .WorkIs}}<section class="agent-work agent-work--wide">` + agentWorkBlock + agentWorkChanges + `</section>{{end}}{{if .Facts}}<dl class="agent-dl">{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
+</div><aside class="agent-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{if .WorkIs}}<section class="agent-work agent-work--wide">` + agentWorkBlock + `</section>{{end}}{{if or .ChangesLabel .Facts}}<dl class="agent-dl">{{if .ChangesLabel}}<div class="agent-dl-changes"><dt><a href="{{.Href}}?tab=changes" title="{{.ChangesTitle}}">{{t $.Lang "agent.changes"}}</a></dt><dd>{{if .ChangesCount}}{{.ChangesCount}}{{else}}{{t $.Lang "agent.changes.view"}}{{end}}</dd></div>{{end}}{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
 {{end}}
 {{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
-{{end}}{{end}}{{if or .EditorHref .Acts $merge .ArchiveHref}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}" data-sheet="{{t $.Lang "sheet.close"}}"{{if .ProjectHref}} data-back="{{.ProjectHref}}"{{end}}>{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{if not .Tab}}</aside></div>{{end}}{{end}}
+{{end}}{{end}}{{if and .Tab (or .EditorHref .Acts $merge .ArchiveHref)}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}" data-sheet="{{t $.Lang "sheet.close"}}"{{if .ProjectHref}} data-back="{{.ProjectHref}}"{{end}}>{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{if not .Tab}}</aside></div>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">{{t $.Lang "frame.allProjects"}}</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
@@ -472,17 +519,19 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 <div class="ws-head"><h2>{{.Name}}</h2>{{if .StateWords}}<span class="label ws-state">{{.StateWords}}</span>{{else if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}{{t $.Lang "proj.stoppedNote"}}{{end}}</p>{{end}}
 <ul class="arows" aria-label="{{t $.Lang "proj.agentsOf" .Name}}">
-{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Kind}}<span class="akind"{{if not .KindOwn}} lang="en"{{end}}>{{.Kind}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
+{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}{{if or .Ask .Waits}} arow--wait{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Kind}}<span class="akind"{{if not .KindOwn}} lang="en"{{end}}>{{.Kind}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
 {{else}}<li class="arow"><span class="label">{{t $.Lang "proj.noAgent"}}</span></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 
 </section>
-{{end}}{{if or .One.Cleanup .One.Archived}}<ul class="srows pj-more">
+{{end}}<section class="pj-this" aria-labelledby="h-this"><h2 id="h-this">{{t $.Lang "proj.this"}}</h2>
+{{if or .One.Cleanup .One.Archived}}<ul class="srows pj-more">
 {{with .One.Cleanup}}<li><a class="srow pj-cleanup" href="/projects/{{$.One.Name}}/cleanup"><span class="sname">{{t $.Lang "proj.cleanup"}}</span><span class="sval">{{.}}</span></a></li>
 {{end}}{{with .One.Archived}}<li>{{if $.One.ArchivedHref}}<a class="srow pj-archived" href="{{$.One.ArchivedHref}}">{{else}}<div class="srow pj-archived">{{end}}<span class="sname">{{t $.Lang "proj.archived"}}</span><span class="sval">{{.}}</span>{{if $.One.ArchivedHref}}</a>{{else}}</div>{{end}}</li>
 {{end}}</ul>
-{{end}}<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
+{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}
+<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
 <p class="label">{{t $.Lang "proj.limits.all"}}{{if .Template}}{{t $.Lang "proj.limits.tpl"}} <code>{{.Template}}</code>{{end}}.</p>
 <ul class="srows" id="pl-limits" aria-label="{{t $.Lang "proj.limits.of" .One.Name}}">
 {{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
@@ -519,8 +568,9 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 </div>
 {{end}}{{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}</details>
-{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}" data-back="/projects">{{t $.Lang "proj.remove.link"}}</a></p>
-{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
+{{if .RemoveOn}}<p class="label"><a class="lnk lnk--danger" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}" data-back="/projects">{{t $.Lang "proj.remove.link"}}</a></p>
+{{end}}</section>
+{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <div class="card"><div class="state"><h2>{{t $.Lang "proj.none.h"}}</h2><p>{{t $.Lang "proj.none"}}</p></div></div>
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
 {{if .NotYet}}<h2 id="h-notyet">{{t $.Lang "proj.notYet.h"}}</h2>
@@ -535,8 +585,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{end}}</details>
 {{end}}
 {{else}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
-<ul class="srows" id="pj-list">
-{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{if .State}}{{.State}} · {{end}}{{.Summary}}</span></a></li>
+<ul class="prj-rows" id="pj-list">
+{{range .Cards}}<li><a class="prj-row" href="{{.Href}}"><span class="prj-text"><span class="prj-name">{{.Name}}</span><span class="prj-state">{{if .Dot}}<span class="prj-dot {{.Dot}}" aria-hidden="true"></span>{{end}}{{.Line}}</span></span>{{if .Faces}}<span class="prj-faces" aria-hidden="true">{{range .Faces}}{{if .Src}}<img class="face" src="{{.Src}}" alt="" width="32" height="32">{{else}}<span class="face face--letter">{{.Letter}}</span>{{end}}{{end}}</span>{{end}}<span class="prj-chev" aria-hidden="true">&rsaquo;</span></a></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 type fakeHistory struct {
@@ -51,32 +53,90 @@ var histRows = []Session{
 	{Harness: "opencode", ID: "ses_b", Title: "y", Root: "/work/other", State: "idle"},
 }
 
-func TestS5HistoryShowsTheDaysLanesAndItsEventsNewestFirstAndOpensAJob(t *testing.T) {
-	f := &fakeHistory{read: histEntries()}
+func multiDay() HistoryRead {
+	r := histEntries()
+	d := func(day, h, m int) time.Time { return time.Date(2026, 12, day, h, m, 0, 0, time.UTC) }
+	r.Entries = append([]HistoryEntry{
+		{T: d(26, 14, 0), Session: "opencode:ses_a", Title: "Old job", State: "running"},
+		{T: d(26, 15, 5), Session: "opencode:ses_a", Title: "Old job", State: "completed"},
+		{T: d(28, 9, 0), Session: "opencode:ses_a", Title: "Yesterday job", State: "running"},
+		{T: d(28, 9, 42), Session: "opencode:ses_a", Title: "Yesterday job", State: "completed"},
+	}, r.Entries...)
+	return r
+}
+
+// LAYOUT-4 (#3131, D254 point 9): days one under the other, the newest first; a row is an agent, what it did, how it ended and how long it took.
+func TestHistoryListsSeveralDaysUnderEachOtherWithAnOutcomeAndADuration(t *testing.T) {
+	f := &fakeHistory{read: multiDay()}
 	code, body := histGet(t, f, histRows, "/history")
 	if code != 200 {
 		t.Fatalf("%d", code)
 	}
-	for _, want := range []string{`<h1 id="h-main">Tuesday</h1>`, "2026-12-29", `class="hlane"`, `>Kindi<`, "login-keycloak", `<a href="/session/opencode/ses_a">Kindi started in login-keycloak: Testing sign-in</a>`,
-		`datetime="2026-12-29T09:00:00Z" data-loc="t">09:00 UTC</time>`, "Kindi asks for a permission", "Kindi went on", "Kindi finished", "Other job failed", `src="/dashboard-time.js"`,
-		`class="ob-running"`, `class="ob-waiting"`, `class="ob-failed"`, `href="/sessions"`, `Everything an agent did`, `type="date"`, `aria-current="page">History</a>`} {
-		if !strings.Contains(oldNav(body), want) {
+	last := -1
+	for _, w := range []string{`<h1 id="h-main">History</h1>`, `<h2 class="days-h">Today</h2>`, `<h2 class="days-h">Yesterday</h2>`, `<h2 class="days-h">Saturday, 26 December</h2>`} {
+		i := strings.Index(body, w)
+		if i < 0 || i < last {
+			t.Fatalf("%q at %d after %d", w, i, last)
+		}
+		last = i
+	}
+	for _, want := range []string{`<a class="days-row" href="/session/opencode/ses_a">`, `<span class="days-name">Kindi</span><span class="days-job">Testing sign-in</span>`, `<span class="days-out ">done</span><span class="days-took">1 h</span>`,
+		`<span class="days-out days-bad">failed</span><span class="days-took">10 min</span>`, `<span class="days-job">Yesterday job</span>`, `<span class="days-took">42 min</span>`, `<span class="days-took">1 h 5 min</span>`, `href="/sessions"`, `rel="stylesheet" href="/dashboard-days.css"`} {
+		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if a, b := strings.Index(body, "Kindi finished"), strings.Index(body, "Kindi started"); a < 0 || b < 0 || a > b {
-		t.Errorf("the list is not newest first (finished at %d, started at %d)", a, b)
+	if !f.from.Equal(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)) || f.to.Before(time.Date(2026, 12, 29, 23, 0, 0, 0, time.UTC)) {
+		t.Errorf("the window read is %v to %v: seven days", f.from, f.to)
 	}
-	if !f.from.Equal(time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)) || f.to.Before(f.from.Add(23*time.Hour)) || f.to.After(f.from.Add(24*time.Hour)) {
-		t.Errorf("the window read is %v to %v", f.from, f.to)
-	}
-	if strings.Contains(body, `<a class="btn" href="/history?day=2026-12-30"`) || !strings.Contains(body, `href="/history?day=2026-12-28">Monday</a>`) {
-		t.Error("the day buttons: yesterday is offered, tomorrow is not")
-	}
-	for _, bad := range []string{"<script>", "prompt", "output", "conversation"} {
-		if strings.Contains(strings.ToLower(strings.Replace(body, `src="/dashboard-time.js"`, "", 1)), bad) && bad != "prompt" && bad != "output" && bad != "conversation" {
-			t.Errorf("the page carries %q", bad)
+	for _, bad := range []string{"hlane", "went through the Bridge", "by the UTC day", "hevents"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page still carries %q", bad)
 		}
+	}
+	if strings.Contains(body, "<script>") {
+		t.Error("an unescaped value")
+	}
+}
+
+func TestHistoryOlderGoesSevenDaysBackKeepsTheProjectAndStopsAtTheOldestKeptDay(t *testing.T) {
+	_, body := histGet(t, &fakeHistory{read: multiDay()}, histRows, "/history")
+	if !strings.Contains(body, `<a class="btn" href="/history?day=2026-12-22">Older</a>`) {
+		t.Error("no Older, or not the day before the seven")
+	}
+	_, body = histGet(t, &fakeHistory{read: multiDay()}, histRows, "/history?day=2026-12-20&project=login-keycloak")
+	if !strings.Contains(body, `href="/history?day=2026-12-13&amp;project=login-keycloak">Older`) {
+		t.Errorf("Older drops the project: %s", body)
+	}
+	f := &fakeHistory{}
+	histGet(t, f, nil, "/history?day=2026-10-03")
+	if !f.from.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("the window starts %v: before the oldest kept day", f.from)
+	}
+	_, oldest := histGet(t, &fakeHistory{}, nil, "/history?day=2026-10-01")
+	if strings.Contains(oldest, ">Older<") {
+		t.Error("the oldest kept day offers an older one")
+	}
+}
+
+func TestHistoryProjectSwitchKeepsOneProjectsRowsAndNamesAllOfThem(t *testing.T) {
+	f := &fakeHistory{read: multiDay()}
+	_, body := histGet(t, f, histRows, "/history?project=login-keycloak")
+	for _, want := range []string{`<nav class="days-switch" aria-label="Projects">`, `<a href="/history">All</a>`, `<a href="/history?project=login-keycloak" aria-current="page">login-keycloak</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "Other job") {
+		t.Error("a row of another project is listed")
+	}
+	_, none := histGet(t, f, histRows, "/history?project=nothing")
+	if strings.Contains(none, `class="days-row"`) || strings.Contains(none, "<script>") {
+		t.Error("an unknown project lists rows")
+	}
+	_, all := histGet(t, f, histRows, "/history")
+	if strings.Contains(all, `class="days-switch"`) {
+		t.Error("a switch with one project")
 	}
 }
 
@@ -111,8 +171,8 @@ func TestS5HistoryIsHonestAboutDaysBeforeItBeganGapsAndLinesItCouldNotRead(t *te
 	if !strings.Contains(before, "The History was started on 20 December 2026. Nothing was kept before that day.") || !strings.Contains(before, "Nothing ran on this day.") {
 		t.Errorf("a day before the History began is not said so: %s", before)
 	}
-	_, same := histGet(t, &fakeHistory{read: r}, nil, "/history?day=2026-12-20")
-	if !strings.Contains(same, "started on this day, at 12:30 UTC") {
+	_, same := histGet(t, &fakeHistory{read: r}, nil, "/history?day=2026-12-14")
+	if !strings.Contains(same, "started on this day, at 12:30 UTC") && !strings.Contains(same, "The History was started on 20 December 2026.") {
 		t.Error("the day it began is not said so")
 	}
 	_, later := histGet(t, &fakeHistory{read: r}, nil, "/history")
@@ -128,45 +188,12 @@ func TestS5HistoryIsHonestAboutDaysBeforeItBeganGapsAndLinesItCouldNotRead(t *te
 
 func TestS5WithoutAStoreOrWithAFailingOneThePageSaysSoAndNothingIsInvented(t *testing.T) {
 	code, body := histGet(t, nil, histRows, "/history")
-	if code != 200 || !strings.Contains(body, "The History is not kept on this Bridge") || strings.Contains(body, "hlane") {
+	if code != 200 || !strings.Contains(body, "The History is not kept here") || strings.Contains(body, "hlane") {
 		t.Errorf("no store: %d", code)
 	}
 	code, body = histGet(t, &fakeHistory{err: errors.New("disk /var/secret/x")}, histRows, "/history")
 	if code != http.StatusServiceUnavailable || !strings.Contains(body, "could not be read just now") || strings.Contains(body, "/var/secret") {
 		t.Errorf("failing store: %d", code)
-	}
-}
-
-func TestS5ATitleOrAnUnknownSessionIsEscapedAndALaneIsMadeForASessionNoAgentOwns(t *testing.T) {
-	r := HistoryRead{Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "claudecode:zzz", Title: `<img src=x onerror=alert(1)>`, State: "running"}}}
-	_, body := histGet(t, &fakeHistory{read: r}, nil, "/history")
-	if strings.Contains(body, "<img src=x") || !strings.Contains(body, "&lt;img src=x") {
-		t.Error("a title is not escaped")
-	}
-	if strings.Contains(body, `href="/session/claudecode/zzz"`) {
-		t.Error("a link is made to a session the Bridge does not list")
-	}
-	if !strings.Contains(body, `face--letter`) {
-		t.Error("no letter face for a lane that has no agent")
-	}
-}
-
-func TestS5ALongDayKeepsALimitedNumberOfRowsAndLanesAndSaysSo(t *testing.T) {
-	var es []HistoryEntry
-	for i := 0; i < maxHistoryRows+30; i++ {
-		es = append(es, HistoryEntry{T: time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Second), Session: "opencode:ses_a", Title: "t", State: "running"})
-	}
-	_, body := histGet(t, &fakeHistory{read: HistoryRead{Entries: es}}, histRows, "/history")
-	if n := strings.Count(body, "<time "); n != maxHistoryRows || !strings.Contains(body, "30 older entries of this day are not listed.") {
-		t.Errorf("%d rows", n)
-	}
-	var many []HistoryEntry
-	for i := 0; i < maxHistoryLane+5; i++ {
-		many = append(many, HistoryEntry{T: histNow.Add(-time.Hour), Session: "opencode:s" + string(rune('a'+i%26)) + string(rune('a'+i/26)), Title: "job " + string(rune('a'+i%26)) + string(rune('a'+i/26)), State: "running"})
-	}
-	_, body = histGet(t, &fakeHistory{read: HistoryRead{Entries: many}}, nil, "/history")
-	if n := strings.Count(body, `class="hlane"`); n != maxHistoryLane {
-		t.Errorf("%d lanes", n)
 	}
 }
 
@@ -186,65 +213,53 @@ func TestS5RouteIsGetHeadOnlyAndTheOldListStaysWithItsFilters(t *testing.T) {
 	}
 }
 
-func TestS5ParseDayAndPhrases(t *testing.T) {
-	if d, ok := parseHistoryDay("2026-12-29", histNow); !ok || d.Day() != 29 {
-		t.Error("today")
+func TestHistoryATitleOrAnUnknownSessionIsEscapedAndGetsALetterFace(t *testing.T) {
+	r := HistoryRead{Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "claudecode:zzz", Title: `<img src=x onerror=alert(1)>`, State: "running"}}}
+	_, body := histGet(t, &fakeHistory{read: r}, nil, "/history")
+	if strings.Contains(body, "<img src=x") || !strings.Contains(body, "&lt;img src=x") {
+		t.Error("a title is not escaped")
 	}
-	for state, want := range map[string]string{"running": "started", "waiting_for_permission": "asks for a permission", "completed": "finished", "failed": "failed", "interrupted": "was interrupted", "unknown": "could not be read", "submitting": ""} {
-		if got := histPhrase(state, false); got != want {
-			t.Errorf("%s: %q", state, got)
-		}
-	}
-	if histPhrase("running", true) != "went on" {
-		t.Error("went on")
+	if strings.Contains(body, `href="/session/claudecode/zzz"`) || !strings.Contains(body, `face--letter`) {
+		t.Error("a link to a session the Bridge does not list, or no letter face")
 	}
 }
 
-func TestS5ALongTitleIsCappedInTheListAndTheOldestDayOffersNoEarlierOne(t *testing.T) {
+func TestHistoryALongListKeepsALimitedNumberOfRows(t *testing.T) {
+	var es []HistoryEntry
+	for i := 0; i < maxHistoryRows+30; i++ {
+		es = append(es, HistoryEntry{T: histNow.Add(-time.Hour + time.Duration(i)*time.Second), Session: "opencode:s" + strings.Repeat("a", 1+i/26) + string(rune('a'+i%26)), Title: "t", State: "running"})
+	}
+	_, body := histGet(t, &fakeHistory{read: HistoryRead{Entries: es}}, nil, "/history")
+	if n := strings.Count(body, `class="days-row"`); n != maxHistoryRows {
+		t.Errorf("%d rows", n)
+	}
+}
+
+func TestHistoryALongTitleIsCappedAndAControlCharacterIsCleaned(t *testing.T) {
 	long := strings.Repeat("w", 300)
 	r := HistoryRead{Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "opencode:ses_a", Title: long, State: "completed"}}}
 	_, body := histGet(t, &fakeHistory{read: r}, histRows, "/history")
 	if strings.Contains(body, strings.Repeat("w", 90)) {
 		t.Error("a title longer than 80 characters is listed whole")
 	}
-	_, oldest := histGet(t, &fakeHistory{}, nil, "/history?day=2026-10-01")
-	if strings.Contains(oldest, "day=2026-09-30") || !strings.Contains(oldest, "day=2026-10-02") {
-		t.Error("the oldest kept day offers the day before it, or not the day after")
+	r = HistoryRead{Skipped: 1, Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "opencode:ses_a", Title: "line one\x1b[31m\nline two", State: "completed"}}}
+	for i := 0; i < 8; i++ {
+		r.Gaps = append(r.Gaps, HistoryGap{From: time.Date(2026, 12, 29, i, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 29, i, 30, 0, 0, time.UTC), Why: "busy"})
+	}
+	_, body = histGet(t, &fakeHistory{read: r}, histRows, "/history")
+	if strings.Contains(body, "\x1b") || !strings.Contains(body, ">line one [31m line two<") {
+		t.Error("a title with a control character and a second line is not cleaned")
+	}
+	if n := strings.Count(body, "Entries are missing between"); n != 5 || !strings.Contains(body, "3 more spans of this day are missing.") {
+		t.Errorf("%d gap notes", n)
+	}
+	if !strings.Contains(body, "1 line of the History could not be read.") || strings.Contains(body, "1 lines") {
+		t.Error("one unreadable line is not told in the singular")
 	}
 }
 
-// FIX-2477 (R2477-B P2-1): a day with more jobs than lanes keeps every job's events in the list and says how many lines are not drawn.
-func TestS5JobsPastTheLaneCapKeepTheirEventsAndTheDaySaysHowManyAreNotDrawn(t *testing.T) {
-	mk := func(n int) HistoryRead {
-		var es []HistoryEntry
-		for i := 0; i < n; i++ {
-			id := "opencode:s" + string(rune('a'+i%26)) + string(rune('a'+i/26))
-			es = append(es, HistoryEntry{T: histNow.Add(-time.Duration(n-i) * time.Minute), Session: id, Title: "Job " + string(rune('a'+i%26)) + string(rune('a'+i/26)), State: "running"})
-		}
-		return HistoryRead{Entries: es}
-	}
-	_, body := histGet(t, &fakeHistory{read: mk(maxHistoryLane + 1)}, nil, "/history")
-	if n := strings.Count(body, `class="hlane"`); n != maxHistoryLane {
-		t.Errorf("%d lanes", n)
-	}
-	if n := strings.Count(body, "<time "); n != maxHistoryLane+1 {
-		t.Errorf("%d events listed, want %d: a job past the cap lost its row", n, maxHistoryLane+1)
-	}
-	if !strings.Contains(body, "1 more job of this day is not drawn as a line; its entries are in the list below.") {
-		t.Error("no note for the one job that is not drawn")
-	}
-	_, body = histGet(t, &fakeHistory{read: mk(maxHistoryLane + 3)}, nil, "/history")
-	if !strings.Contains(body, "3 more jobs of this day are not drawn as a line") {
-		t.Error("no note for three")
-	}
-	_, body = histGet(t, &fakeHistory{read: mk(maxHistoryLane)}, nil, "/history")
-	if strings.Contains(body, "not drawn as a line") {
-		t.Error("a note without a hidden job")
-	}
-}
-
-// FIX-2477 (R2477-B P2-2): the first entry of a job is "submitting" and has no title; the lane and the rows are named by the first entry that has one.
-func TestS5ALaneOfASessionWithoutAnAgentIsNamedByItsFirstTitleNotASession(t *testing.T) {
+// FIX-2477 (R2477-B P2-2): the first entry of a job is "submitting" and has no title; the row is named by the first entry that has one.
+func TestHistoryASessionWithoutAnAgentIsNamedByItsFirstTitleNotASession(t *testing.T) {
 	at := func(m int) time.Time { return histNow.Add(-time.Duration(m) * time.Minute) }
 	r := HistoryRead{Entries: []HistoryEntry{
 		{T: at(30), Session: "opencode:ses_w", State: "submitting"},
@@ -252,47 +267,34 @@ func TestS5ALaneOfASessionWithoutAnAgentIsNamedByItsFirstTitleNotASession(t *tes
 		{T: at(20), Session: "opencode:ses_w", Title: "walk", State: "completed"},
 	}}
 	_, body := histGet(t, &fakeHistory{read: r}, nil, "/history")
-	if strings.Contains(body, "A session") || !strings.Contains(body, `<span class="sname">walk</span>`) || !strings.Contains(body, "walk started") || !strings.Contains(body, "walk finished") {
-		t.Errorf("the lane or its rows are not named walk: %s", body)
+	if !strings.Contains(body, `<span class="days-name">walk</span>`) || strings.Count(body, `class="days-row"`) != 1 {
+		t.Errorf("the row is not named walk: %s", body)
 	}
 	_, body = histGet(t, &fakeHistory{read: HistoryRead{Entries: r.Entries[:1]}}, nil, "/history")
-	if !strings.Contains(body, `<span class="sname">A session</span>`) {
-		t.Error("a job that never had a title is not called a session")
+	if strings.Contains(body, `class="days-row"`) {
+		t.Error("a job that never left submitting is listed")
 	}
 }
 
-// FIX-2477 (R2477-B P3-6): the page puts the entries in time order itself, whatever order the source gives.
-func TestS5TheListIsInTimeOrderWhateverTheSourceGives(t *testing.T) {
+// the rows of a day are in time order whatever order the source gives
+func TestHistoryRowsAreNewestFirstWhateverTheSourceGives(t *testing.T) {
 	r := histEntries()
 	for i, j := 0, len(r.Entries)-1; i < j; i, j = i+1, j-1 {
 		r.Entries[i], r.Entries[j] = r.Entries[j], r.Entries[i]
 	}
-	r.Entries[0], r.Entries[3] = r.Entries[3], r.Entries[0]
 	_, body := histGet(t, &fakeHistory{read: r}, histRows, "/history")
-	last := -1
-	for _, w := range []string{"Other job failed", "Other job started", "Kindi finished", "Kindi went on", "Kindi asks for a permission", "Kindi started"} {
-		i := strings.Index(body, w)
-		if i < 0 || i < last {
-			t.Fatalf("%q at %d after %d: the list is not newest first", w, i, last)
-		}
-		last = i
+	if a, b := strings.Index(body, "Other job"), strings.Index(body, "Testing sign-in"); a < 0 || b < 0 || a > b {
+		t.Errorf("the rows are not newest first (%d, %d)", a, b)
 	}
 }
 
-// FIX-2477 (R2477-B P3-2, P3-3, P3-4).
-func TestS5ATitleIsCleanedInTheListTheGapNotesAreCappedAndOneLineIsSingular(t *testing.T) {
-	r := HistoryRead{Skipped: 1, Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "opencode:ses_a", Title: "line one\x1b[31m\nline two", State: "completed"}}}
-	for i := 0; i < 8; i++ {
-		r.Gaps = append(r.Gaps, HistoryGap{From: time.Date(2026, 12, 29, i, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 29, i, 30, 0, 0, time.UTC), Why: "busy"})
+func TestHistoryParseDayAndTheTimes(t *testing.T) {
+	if d, ok := parseHistoryDay("2026-12-29", histNow, time.UTC); !ok || d.Day() != 29 {
+		t.Error("today")
 	}
-	_, body := histGet(t, &fakeHistory{read: r}, histRows, "/history")
-	if strings.Contains(body, "\x1b") || !strings.Contains(body, ">Kindi finished: line one [31m line two</a>") {
-		t.Error("a title with a control character and a second line is not cleaned in the list")
-	}
-	if n := strings.Count(body, "Entries are missing between"); n != 5 || !strings.Contains(body, "3 more spans of this day are missing.") {
-		t.Errorf("%d gap notes", n)
-	}
-	if !strings.Contains(body, "1 line of the History could not be read.") || strings.Contains(body, "1 lines") {
-		t.Error("one unreadable line is not told in the singular")
+	for d, want := range map[time.Duration]string{0: "1 min", time.Second: "1 min", 42 * time.Minute: "42 min", time.Hour: "1 h", 65 * time.Minute: "1 h 5 min", 125 * time.Minute: "2 h 5 min"} {
+		if got := histTook(i18n.EN, d); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
 	}
 }

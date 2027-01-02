@@ -1,8 +1,8 @@
-# Cirak as a container: experimental, not supported (ADR-038 A1 CC1)
+# Cirak as a container: the main way (ADR-038 A1 CC1)
 
-**Status: experimental, not supported, not shipped.** The two files in `deploy/cirak-container/` (`Containerfile`, `compose.yaml`) are the **definition** of the second deployment option of
+**Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes.** No image is published yet. The two files in `deploy/cirak-container/` (`Containerfile`, `compose.yaml`) are the **definition** of the second deployment option of
 ADR-038 A1 section 1.2 (Cirak as a container that manages workspaces through the rootless `cirak-ws` daemon). No workflow builds or publishes an image from them, `cirak upgrade` and the
-package channels do not know them, and the host binary stays the default and the only supported way to run Cirak (ADR-038 A1 1.1). **The Cirak container does not ship** until slice CC1's
+package channels do not know them, and until an image is published the host binary is the way that runs today (ADR-038 A1 1.1). **The Cirak container does not ship** until slice CC1's
 UNVERIFIED point (below) is shown on a real host and the preconditions of A1 1.2 are met (the migration complete, a transcript source that works without a host path, state on volumes the
 operator owns). Using these files before that is your own experiment.
 
@@ -45,7 +45,7 @@ operator owns). Using these files before that is your own experiment.
 `go test ./internal/releasecheck -run 'Container|Compose'` parses both files and lints them: the compose file's plain YAML subset, the mounts (never `docker.sock`), the user, the secret scan, the
 Containerfile's verification order, its digest-pinned arguments, and that no workflow mentions them. CI does nothing more: it never builds an image.
 
-## The filter in front of the daemon's socket (DOCKER-1, ADR-038 A17; experimental)
+## The filter in front of the daemon's socket (DOCKER-1, ADR-038 A17; not the way to start Cirak yet)
 
 `cirak docker-filter --listen SOCKET --upstream SOCKET --state-dir DIR` is the one process that holds the daemon's socket when Cirak runs in a container: it forwards only the calls the Docker
 provider makes, with the closed shapes of their bodies, and looks at every bind source again when a container starts. `compose.filtered.yaml` is the shape of the two services (the filter
@@ -101,7 +101,7 @@ The image is the binary of one release and nothing else, so an upgrade is a new 
 
 `docs/deploy/first-install-trial.yml.txt` is the TEXT of a CI job (the desk adds it as a workflow; workers do not) that goes the README's way **with workspaces** on a clean runner: the image built there and **not published**; the person's commands (the four files, then `first-install.sh`: the rootless daemon, the state tree, the templates file, `.env` and both compose files); **the first sign-in** (the console's setup code from its log, then a password); **a project** from a public repository; **a workspace that starts**; **the upgrade** of the image with the token, the configuration and the password kept; and the script's `undo`. It counts what a person types to install and to upgrade and **fails above three commands each**, and it fails while a stage is **BLOCKED**. Nobody has run it yet (UNVERIFIED); the first run settles the steps that call the console and the Bridge.
 **What stopped it from being the README's first way (found by reading the files, #2635), and what is closed:**
-1. **No release has the first start's commands** (`container-init`, `container-health`, `docker-filter`): the Containerfile downloads a release, and none (`v0.1.0-rc.27` is the latest) contains them, so the trial builds the binary from the checkout and **the real image cannot be built before a tag is cut**. **Still open**, and the desk's.
+1. **No release has the first start's commands** (`container-init`, `container-health`, `docker-filter`): the Containerfile downloads a release, and none of the releases the trial was written against (`v0.1.0-rc.27` was the latest) contained them; rc.28 and later do (`cmd/cirak/containerinit.go`), so the trial builds the binary from the checkout and **the real image cannot be built before a tag is cut**. **Still open**, and the desk's.
 2. **An image that is not published has no digest**, and every compose file wants one: the trial runs a registry on the runner for it; a person who builds their own needs the same. **Still open.**
 3. **Closed by DOCKER-6: the way with workspaces was far over three commands** (eleven): it is two now, the download and `first-install.sh` (see "The way with workspaces as one script").
 4. **Closed by DOCKER-6: `container-init` wrote no `projects` section and the image had no git**: the first start writes the projects part and the lifecycle file that turns onboarding on, and the image has git (see "Git in the image").

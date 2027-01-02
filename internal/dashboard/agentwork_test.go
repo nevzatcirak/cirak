@@ -72,7 +72,7 @@ func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 		`<span class="hrow-text">Changed refusal.go</span><span class="hrow-when">2 s</span>`,
 		`<span class="hrow-text">Ran 3 commands, one failed</span><span class="hrow-when">2 min</span>`,
 		`<p class="agent-now">Running a command</p>`,
-		`<summary><span class="sname">What it did, 11 steps</span></summary>`, `<a class="srow" href="/projects/login-keycloak/main/kindi?tab=changes"><span class="sname">Changes</span><span class="sval">3 files</span></a>`, // AGENT-PAGE: a row and a count, no tabs
+		`<summary><span class="sname">What it did, 11 steps</span></summary>`, `">Changes</a></dt><dd>3 files</dd>`, // AGENT-PAGE: a row and a count, no tabs
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

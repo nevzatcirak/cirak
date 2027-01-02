@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Status: experimental, not supported, not shipped (ADR-038 A17, DOCKER-6 part 3, task #2639).
+# Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes. No image is published yet (ADR-038 A17, DOCKER-6 part 3, task #2639).
 #
 # The way with workspaces as ONE script, for a Debian or Ubuntu host with Docker Engine 26 or later and `docker compose`. It prepares what the README's three commands leave to you when you want
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
