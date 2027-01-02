@@ -98,6 +98,11 @@ func createNativeBound() time.Duration { return time.Duration(createBound.Load()
 // (ADR-022 3.1: no lifecycle configuration, no lifecycle tools), so a deployed Bridge keeps its
 // tool set; nothing wires it from CIRAK_LIFECYCLE_CONFIG yet.
 type CreateConfig struct {
+	// ocHeld is, per idempotency key (its hash), the agent whose workspace an OpenCode create made and then stopped because it failed before the native create (FIX-3248): the same key takes that
+	// workspace again. In memory: a restart forgets it (the next try makes a new one and the stopped one stays for the person to remove).
+	ocMu   sync.Mutex
+	ocHeld map[string]string
+
 	cfg  *lifecycle.Config
 	auth *lifecycle.Authorizer
 	reg  *createRegistry
@@ -172,6 +177,18 @@ type ProjectWorkspaces interface {
 // when agent is empty. A source without it serves no agent (a create with `agent` is refused).
 type ProjectAgentWorkspaces interface {
 	ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (dir, workspaceID string, v WorkspaceView, err error)
+}
+
+// OpenCodeAgentWorkspaces is the workspace source of OpenCode agents of a project (OC-C2, ADR-038 A19 part 4, D266 (c)): one OpenCode agent for each container. ProjectOpenCodeAgent makes a NEW
+// workspace of the project for a NEW agent (the name is a craft of the list, free among the project's workspaces and agents), with its own copy of the repository, and starts it; it returns the
+// agent's name, the workspace's id and the view (Dir is the agent's directory in the container, /work/<agent>[/<subdir>]). OpenCodeClient is the client of that workspace's OpenCode server (the
+// provider's endpoint: a Unix socket and a credential), ready to answer. A source without it serves no OpenCode agent: the refusal stays workspace_opencode_not_wired.
+type OpenCodeAgentWorkspaces interface {
+	// resume is "" for a new agent; the name of an agent whose create failed half way takes the SAME workspace again (started if it was stopped): a retry never makes another (FIX-3248).
+	ProjectOpenCodeAgent(ctx context.Context, root, subdir, resume string) (agent, workspaceID string, v WorkspaceView, err error)
+	OpenCodeClient(ctx context.Context, workspaceID string) (*opencode.Client, error)
+	// StopOpenCodeAgent stops the workspace of an agent whose create failed before the native create: a failed try leaves nothing running.
+	StopOpenCodeAgent(ctx context.Context, workspaceID string) error
 }
 
 // ProjectNamedWorkspaces is the workspace source of a project with several named workspaces (SPLIT-1, ADR-022 A2 slice 2): ProjectAgentWorkDir in the workspace of the name `name`,
@@ -387,6 +404,8 @@ type CreateOutput struct {
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	// Note is one plain sentence about what this answer does not do yet (OC-C2 part 1: prompts to this session come with the next part); absent when there is nothing to say.
+	Note string `json:"note,omitempty"`
 	// Title is the title the session or its agent KEPT: "" until something keeps one (no record of an agent holds a title yet, HOME-WORDS #2884). TitleNote says what became of a title that was given
 	// (RUN-ANSWERS, #3019); absent when none was.
 	Title     string `json:"title"`
@@ -662,10 +681,13 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 		}
 	}
 	if a.Model != "" {
-		if harness != harnessClaudeCode {
+		if harness == harnessOpenCode && a.Project != "" && c.ocInWS { // OC-C2: the model of an OpenCode agent of a project, from the configured allowlist, checked before anything is made
+			if _, _, e := s.resolveOpenCodeSelection(a.Model, ""); e != nil {
+				return nil, e
+			}
+		} else if harness != harnessClaudeCode {
 			return nil, execution.Fail("INVALID_INPUT", "model goes with a claudecode session")
-		}
-		if _, e := s.resolveClaudeModel(a.Model); e != nil { // the closed list of a prompt's model: a refused model starts nothing
+		} else if _, e := s.resolveClaudeModel(a.Model); e != nil { // the closed list of a prompt's model: a refused model starts nothing
 			return nil, e
 		}
 	}
@@ -705,10 +727,15 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	// build, and this tool must never create a session in the host directory of such a root: refused before the key is reserved or anything is started.
 	if root.Template != "" {
 		if harness != harnessClaudeCode {
-			if c.ocInWS { // OC-C1: the switch is on; what is refused now is the making of the agent on THIS container
-				return nil, execution.Fail("FORBIDDEN", "workspace_opencode_one_agent: an OpenCode agent has a container of its own in this release, so one is not made on the container of this project (Claude Code agents may share it); opening its own container by itself is the next part of the work (ADR-038 A19 part 4)")
+			if c.ocInWS && a.Project != "" { // OC-C2: the switch is on and a project is named: its OpenCode agent gets a container of its own
+				if _, ok := c.ws.(OpenCodeAgentWorkspaces); !ok {
+					return nil, execution.Fail("FORBIDDEN", "workspace_opencode_not_wired: this bridge makes no OpenCode agent in a workspace")
+				}
+			} else if c.ocInWS { // OC-C1: by root the agent would share this container; an OpenCode agent of a project gets its own
+				return nil, execution.Fail("FORBIDDEN", "workspace_opencode_one_agent: an OpenCode agent has a container of its own, so one is not made on an existing container by root: give project (and harness opencode) and the Bridge makes the agent its own workspace (ADR-038 A19 part 4)")
+			} else {
+				return nil, execution.Fail("FORBIDDEN", "workspace_opencode_not_wired: OpenCode does not run in a workspace yet (D95 item 3)")
 			}
-			return nil, execution.Fail("FORBIDDEN", "workspace_opencode_not_wired: OpenCode does not run in a workspace yet (D95 item 3)")
 		}
 		if c.ws == nil {
 			return nil, execution.Fail("FORBIDDEN", "workspace_create_not_wired: the root runs in a workspace (template "+root.Template+") and creating a session in a workspace is not available yet")
@@ -772,6 +799,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	}()
 	if harness == harnessClaudeCode {
 		return c.runClaude(ctx, s, root, a, keyHash, rec)
+	}
+	if root.Template != "" { // OC-C2: checked above: a project, the switch, a source that makes OpenCode agents
+		return c.runOpenCodeAgent(ctx, s, root, a, keyHash, rec)
 	}
 	out, err := c.run(ctx, s, root, a, keyHash, rec, fp)
 	return out, err

@@ -92,6 +92,16 @@ func (f *fakeWS) Start(_ context.Context, id workspace.ID) error {
 	f.byID[id] = w
 	return nil
 }
+
+// Stop is the provider's: a running workspace becomes stopped (FIX-3248: a failed OpenCode create leaves nothing that runs).
+func (f *fakeWS) Stop(_ context.Context, id workspace.ID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w := f.byID[id]
+	w.Status = workspace.StatusStopped
+	f.byID[id] = w
+	return nil
+}
 func (f *fakeWS) List(ctx context.Context) ([]workspace.Workspace, error) {
 	if f.listHook != nil {
 		f.listHook(ctx)

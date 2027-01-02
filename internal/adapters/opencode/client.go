@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -253,6 +254,27 @@ func New(base, username, password string) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &Client{base: u, http: &http.Client{Timeout: 10 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, username: username, password: password}, nil
+}
+
+// NewUnix is the client of a workspace's OpenCode (ADR-038 A19, OC-C2): the endpoint the provider gives is a Unix socket (the forwarder of the exec relay) and a password, never a URL. The requests go
+// over the socket, with the same Basic credential, the same bounds and the same loopback Host as every other client; the socket path must be absolute and clean.
+func NewUnix(socket, username, password string) (*Client, error) {
+	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || strings.ContainsAny(socket, "\x00\n\r") {
+		return nil, errors.New("invalid OpenCode socket path")
+	}
+	c, err := New("http://127.0.0.1:4096", username, password)
+	if err != nil {
+		return nil, err
+	}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}
+	c.http = &http.Client{Timeout: c.http.Timeout, Transport: transport, CheckRedirect: c.http.CheckRedirect}
+	return c, nil
 }
 
 // Directory is the immutable routing scope captured by the execution manager.

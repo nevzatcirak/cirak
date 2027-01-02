@@ -291,6 +291,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	giveBackRemovals(p, reg) // FIX-2063: a removal an earlier Bridge left unfinished is given back before anything can start a workspace
 	thawFrozen(p)            // FREEZE (task #2749): a workspace an earlier Bridge paused for a bundle and never thawed goes on before anything can ask for it
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
+	ens.openCode = p.OpenCode               // OC-C2: the endpoint of a workspace's OpenCode (an error unless workspace.opencode_in_workspaces is on and the template has the harness)
 	ens.useTools(p.PrepareTools)            // TOOLCHAIN-3 (ADR-038 A11 slice 2): the first-open installer, after a start and before the first prompt
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	life := newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs), templateIdle: templateIdleMinutes(ts)})
