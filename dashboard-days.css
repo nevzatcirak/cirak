@@ -5,9 +5,26 @@
 .days-switch a[aria-current="page"] { color: var(--text); background: var(--surface); font-weight: 600; }
 .days-h { margin: var(--space-5) 0 var(--space-1); font-size: 0.9375rem; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
 .days-rows { list-style: none; margin: 0; padding: 0; }
+.days-rows li + li { border-top: 1px solid var(--hairline); }
+.days-row { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: var(--space-3) 0; color: var(--text); text-decoration: none; }
+.days-row .face { flex: none; width: 44px; height: 44px; }
+.days-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.days-name { font-weight: 600; font-size: 1.0625rem; }
+.days-job { color: var(--text-muted); font-size: 0.9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.days-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
+.days-out { font-weight: 600; }
+/* how a run ended is a coloured word, never a block: the global .ob-* marks are not used here */
+.days-out { background: none; padding: 0; }
+.days-out.days-wait, .days-out.days-bad { color: var(--attention); }
+.days-out.days-on { color: var(--primary); }
+.days-took { color: var(--text-muted); font-size: 0.9375rem; }
 .days-older { margin: var(--space-5) 0 var(--space-3); }
 .days-quiet { margin: var(--space-3) 0 var(--space-5); }
 .days-quiet a { color: var(--text-muted); text-decoration: none; }
+a.days-row:active { background: var(--surface-low); }
+@media (hover: hover) {
+  a.days-row:hover { background: var(--surface-low); }
+}
 @media (min-width: 60rem) {
   .days-rows { max-width: 47.5rem; }
 }

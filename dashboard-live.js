@@ -150,7 +150,9 @@
     A.forEach(function (a) { if (ps.indexOf(a.project) < 0) { ps.push(a.project); } });
     var all = fits(A.length, ps.length);
     ps = [];
-    (all ? A : A.filter(on)).forEach(function (a) {
+    var pool = all ? A : A.filter(on);
+    if (!pool.length) { pool = A; } // nobody works or waits: the map draws whoever fits, never an empty picture
+    pool.forEach(function (a) {
       var q = ps.indexOf(a.project) < 0 ? ps.length + 1 : ps.length;
       if (!fits(show.length + 1, q)) { return; }
       if (q > ps.length) { ps.push(a.project); }
@@ -198,8 +200,10 @@
   g('live-vl').addEventListener('click', function () { setMode('list'); });
   function wide() { return !!(window.matchMedia && window.matchMedia('(min-width:1024px)').matches); }
   function age() {
-    var s = (Date.now() - lastOk) / 1000, e = g('live-age');
-    if (s > 12) { e.textContent = t('old', D.rel(new Date(lastOk).toISOString())); e.hidden = false; }
+    // ONE-AGENT (#3213): said only after a request that really failed (the core's banner is shown then and only then). A page nobody works on asks every 30 s and an answer that did not change is a 304,
+    // which is no render: age by the clock said "24 s ago, the refresh failed" where nothing had failed. While the banner is hidden the last request did not fail, so the time of the last good one is now.
+    var bad = g('stale'), e = g('live-age');
+    if (bad && !bad.hidden) { e.textContent = t('old', D.rel(new Date(lastOk).toISOString())); e.hidden = false; } else { lastOk = Date.now(); e.hidden = true; }
     setTimeout(age, 5000);
   }
   age();

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Amdahl - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-layout.css">
+<link rel="stylesheet" href="/dashboard-live.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+<link rel="stylesheet" href="/v6.css">
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, ada"><span class="who-name">ada</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<div class="ag2"><div class="agent-top"><p class="back"><a href="/">one</a></p>
+<header class="agent-head"><img class="face face--big" src="/faces/amdahl.svg" alt="" width="88" height="88"><div><h1 id="h-main">Amdahl</h1><p class="agent-state">Uykuda. Son çalışma <time datetime="2026-12-28T12:00:00Z" data-loc="dt">2026-12-28 12:00 UTC</time></p></div></header></div>
+<div class="agent-job"><p class="label">Chat&#39;ten gelen işi</p><p>Tidy the logs</p></div>
+<section id="agent-live" class="live agent-live" aria-label="Amdahl için canlı harita" data-href="/session/opencode/ses_z" hidden><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="Amdahl için canlı harita"></svg></div><p id="al-now"></p><p id="al-red" class="label live-bad" hidden></p><script type="application/json" id="live-words">{"agent.aria":"{0} için canlı harita","count.last":"Son çalışma: {0}","count.now":"Bu çalışmada: {0}","end.failed":"Başarısız oldu","end.finished":"Bitti","end.interrupted":"Biri durdurdu","end.limit":"Bir sınırda durdu","end.restart":"Yeniden başlatmayla kesildi","end.unknown":"Bitti, nasıl bittiği bilinmiyor","list.all":"Bütün ajanlar","list.now":"Şu an","map.aria":"Ajanlarınızın canlı haritası","map.more":"{0} ajan daha çizilmedi","map.more.line":"{0} ajan daha haritada çizilmedi; hepsini görmek için Liste'yi seçin.","map.work":"projelerde çalışıyor","old":"Gösterilenler {0} geçerliydi; son yenileme başarısız oldu.","past.command":"komut çalıştırdı","past.git":"GitHub ile çalıştı","past.helper":"yardımcı başlattı","past.message":"mesaj aldı","past.net":"interneti kullandı","past.read":"dosyaları okudu","past.read.n":"{0} dosyasını okudu","past.test":"testleri çalıştırdı","past.test.failed":"testler başarısız oldu","past.think":"düşündü","past.write":"dosyaları yazdı","past.write.n":"{0} dosyasını yazdı","st.command":"Komutlar","st.files":"Dosyalar","st.git":"GitHub","st.helper":"Yardımcılar","st.message":"Siz","st.net":"İnternet","st.test":"Testler","st.think":"Düşünme","state.idle":"Boşta","state.stopped":"Uykuda","state.waiting":"Sizi bekliyor","state.working":"Şimdi çalışıyor","step.command":"komut çalıştırıyor","step.git":"GitHub ile çalışıyor","step.helper":"bir yardımcı başlatıyor","step.message":"mesaj aldı","step.net":"internete bağlanıyor","step.read":"dosyaları okuyor","step.read.n":"{0} dosyasını okuyor","step.test":"testleri çalıştırıyor","step.test.failed":"testler geçmedi","step.think":"düşünüyor","step.write":"dosyaları yazıyor","step.write.n":"{0} dosyasını yazıyor","tests.red":"Testler başarısız oldu ve o zamandan beri geçmedi."}</script></section>
+<section class="asteps" id="asteps" aria-labelledby="h-did"><div class="sec"><h2 id="h-did">Adım adım</h2><span>1 adım</span><button class="act" type="button" id="as-all" hidden>Tüm adımlar</button></div>
+<button type="button" class="btn" id="as-new" role="status" hidden data-new="{0} yeni adım" data-new1="1 yeni adım"></button>
+<ol id="as-list" data-yday="Dün" data-newest="2026-12-28T11:00:00Z">
+<li class="as-day">28 Ara</li><li data-st="message" data-item="" data-key="1798455600000|message"><time datetime="2026-12-28T11:00:00Z" data-loc="">11:00</time><div class="as-m"><span class="as-t">İşi Chat&#39;ten aldı</span><p class="as-say">Tidy the logs</p></div><span class="as-d"></span></li>
+</ol>
+</section>
+
+<aside class="ag2-aside" aria-label="Amdahl hakkında"><section class="aresult" aria-labelledby="h-res"><h2 id="h-res" class="agent-h">Sonuç</h2><dl class="agent-dl">
+<div><dt>Değişen satır</dt><dd>Henüz yok</dd></div>
+
+</dl></section><details class="atech"><summary class="fold"><b>Teknik ayrıntılar</b></summary><dl class="agent-dl"><div><dt>Araç</dt><dd>OpenCode</dd></div></dl><p><a class="act" href="/session/opencode/ses_z/details">Oturumun kendi sayfası</a></p></details></aside>
+
+</div>
+</aside></div>
+</section>
+</main>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-sheet.js"></script>
+<script src="/dashboard-live.js"></script>
+<script src="/dashboard-agent-live.js"></script>
+<script src="/dashboard-time.js"></script>
+</body>
+</html>
