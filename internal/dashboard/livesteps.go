@@ -93,8 +93,15 @@ func liveTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-func liveStepOf(s steps.Step) liveStep {
-	return liveStep{Kind: s.Kind, Name: s.Name, At: liveTime(s.At), Failed: s.Failed, Thread: s.Thread}
+// liveStepOf makes the step of the answer. Its file name goes through the redaction of the names of a diff (V6-1c, #3205 P3-1): a name that matches a rule is not given at all.
+func (d *dash) liveStepOf(s steps.Step) liveStep {
+	name := s.Name
+	if name != "" {
+		if t, red := d.transcriptText(name, steps.MaxName); red || t != name {
+			name = ""
+		}
+	}
+	return liveStep{Kind: s.Kind, Name: name, At: liveTime(s.At), Failed: s.Failed, Thread: s.Thread}
 }
 
 // buildLive makes the answer. A source that cannot be read gives no agents (the page then says nothing moves), never a failure that carries text. The sessions of the Bridge's own list are read
@@ -191,10 +198,10 @@ func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorksp
 		}
 	}
 	for _, st := range s.Steps {
-		v.Steps = append(v.Steps, liveStepOf(st))
+		v.Steps = append(v.Steps, d.liveStepOf(st))
 	}
 	if a.Running && s.Current != nil { // a step is "now" only while the Bridge's own view says the agent works
-		c := liveStepOf(*s.Current)
+		c := d.liveStepOf(*s.Current)
 		v.Current, v.Since = &c, liveTime(s.Since)
 	}
 	if !a.Running && s.End != nil {
@@ -301,10 +308,10 @@ func (d *dash) openCodeRows(rows []Session, given map[string]string) []liveAgent
 			v.Counts[string(k)] = snap.Counts[k]
 		}
 		for _, st := range snap.Steps {
-			v.Steps = append(v.Steps, liveStepOf(st))
+			v.Steps = append(v.Steps, d.liveStepOf(st))
 		}
 		if v.working && snap.Current != nil {
-			c := liveStepOf(*snap.Current)
+			c := d.liveStepOf(*snap.Current)
 			v.Current, v.Since = &c, liveTime(snap.Since)
 		}
 		if !v.working && snap.End != nil {

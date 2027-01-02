@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -55,6 +56,14 @@ type homeV6 struct {
 	HasTimes      bool // a row carries a time: the page loads the script that writes it in the person's own zone
 }
 
+// v6Works says how many agents work, the way homeHeading says what waits: a number below ten is a word, so the two halves of one title are written one way (V6-1c).
+func v6Works(l i18n.Lang, n int) string {
+	if n > 0 && n < homeNumbered {
+		return l.T("v6.works." + strconv.Itoa(n))
+	}
+	return l.N("v6.title.works", n)
+}
+
 func v6Title(l i18n.Lang, works, waits int) string {
 	switch {
 	case works > 0 && waits > 0:
@@ -62,9 +71,9 @@ func v6Title(l i18n.Lang, works, waits int) string {
 		if len(w) > 0 {
 			w[0] = unicode.ToLower(w[0])
 		}
-		return l.N("v6.title.works", works) + ", " + string(w)
+		return v6Works(l, works) + ", " + string(w)
 	case works > 0:
-		return l.N("v6.title.works", works)
+		return v6Works(l, works)
 	}
 	return homeHeading(l, waits)
 }

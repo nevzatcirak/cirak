@@ -552,7 +552,7 @@ func (d *dash) overviewHandler() http.Handler {
 		p := page{Title: langFrom(ctx).T("home.title"), Active: "overview", OverviewPage: true}
 		p.RefreshHref = "/"
 		if _, none := d.src.(NullSource); none {
-			p.State = &stateBlock{Class: "state", Heading: "No data source", Text: "No data source is connected."}
+			p.State = &stateBlock{Class: "state", Heading: langFrom(ctx).T("health.nosource.h"), Text: langFrom(ctx).T("health.nosource")}
 			d.render(ctx, w, http.StatusOK, p)
 			return
 		}

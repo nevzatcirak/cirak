@@ -13,7 +13,7 @@ import (
 func agentPageOfKindi(t *testing.T) string {
 	t.Helper()
 	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
-	return fit2Get(t, fit2Source(fit2Model()), fit3Model(), Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
+	return fit2Get(t, fit2Source(fit2Closed()), fit3Model(), Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
 }
 
 func TestTheAgentPageIsGAgent(t *testing.T) {
@@ -24,13 +24,20 @@ func TestTheAgentPageIsGAgent(t *testing.T) {
 		`<dt>Project</dt><dd>login-keycloak</dd>`, `<dt>Workspace</dt><dd>main</dd>`, // LAYOUT-5: rows of the facts, no two rows under the name on a phone
 		`<p class="label">Its job, from Chat, <time datetime="`, // AGENT-WIDE item 2: with the day and time of the first request
 		`<h2 class="agent-h">What it said last</h2><p>Sign-in works. A second person is refused, as it should be.</p>`,
-		`<summary><span class="sname">What it did, 11 steps</span></summary>`,
-		`<h2 class="agent-h">Why Kindi?</h2><p>`, "Al-Kindi",
+		`<h2 id="h-did">Step by step</h2>`, `<summary class="fold"><b>Earlier jobs</b></summary>`,
+		`<h3 class="agent-h">Why Kindi?</h3><p>`, "Al-Kindi", `<details class="atech"><summary class="fold"><b>Technical details</b></summary>`,
 		`>Stop the workspace</button>`)
 	wantNone(t, "the agent's page", b, "Back to home", `class="agent-tabs"`, ", in <a", "Stop Kindi")
-	if i, j := strings.Index(b, "What it said last"), strings.Index(b, "What it did, "); i < 0 || j < i {
-		t.Error("what it said last does not come before what it did")
+	// V6-2b: head, job, map, steps, what it said last, result and technical details, then the earlier jobs
+	last, in := -1, []string{`<header class="agent-head">`, `class="agent-job"`, `id="asteps"`, "What it said last", `class="ag2-aside"`, `class="ag2-earlier"`}
+	for _, o := range in {
+		i := strings.Index(b, o)
+		if i < last || i < 0 {
+			t.Errorf("%q is not in its place (at %d, after %d)", o, i, last)
+		}
+		last = i
 	}
+	wantNone(t, "the agent's page says each thing once", b, "What it did", "Latest", `class="agent-work`)
 }
 
 func TestTheChangesOfAnAgentAreARowWhileTheWorkRowWaitsForD215(t *testing.T) {

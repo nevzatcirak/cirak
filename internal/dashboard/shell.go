@@ -395,6 +395,10 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{if .Recorded}}<pre class="msg-text" id="tr-part-text">{{.Text}}</pre>
 {{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
 </div>
+{{with .Also}}<h2>{{.Heading}}</h2><div class="card">
+{{if .Recorded}}<pre class="msg-text">{{.Text}}</pre>
+{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+</div>{{end}}
 </section>{{end}}
 {{if .BackHref}}<p><a href="{{.BackHref}}">Back to the session</a></p>{{end}}
 {{if .AuditPage}}<section class="audit cards" aria-labelledby="h-main">
