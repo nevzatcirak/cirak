@@ -977,6 +977,9 @@ func (u *upgrader) guard() error {
 		if h := inFlightLines(report.Status); h != "" {
 			msg += h
 		}
+		if h := unresolvedHelp(report.Status, socket); h != "" {
+			msg += "\n" + h
+		}
 		return errors.New(msg)
 	}
 	return nil

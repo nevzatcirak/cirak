@@ -662,23 +662,36 @@ func validInFlightRuns(in []execution.InFlightRun) []execution.InFlightRun {
 // inFlightLines names the bounded in-flight runs in plain words, validated; it adds what to do when every counted run is no_answer,
 // or what --force really does when one works. Empty when the server sent no list (an older server) or none is valid.
 func inFlightLines(st admin.Status) string {
-	list := validInFlightRuns(st.InFlightRuns)
-	if len(list) == 0 {
+	if st.InFlightRuns == nil {
 		return ""
 	}
+	list := validInFlightRuns(st.InFlightRuns)
 	var b strings.Builder
 	working := 0
+	hasOpenCodeNoAnswer := false
 	for _, r := range list {
 		if r.State == execution.InFlightNoAnswer {
-			fmt.Fprintf(&b, "\n  %s (execution %s): no answer since %s; its harness says it is idle", r.SessionID, r.ExecutionID, r.Started)
+			if strings.HasPrefix(r.SessionID, "opencode:") {
+				hasOpenCodeNoAnswer = true
+				fmt.Fprintf(&b, "\n  %s (execution %s): started %s; no answer now, and its harness says it is idle", r.SessionID, r.ExecutionID, r.Started)
+			} else {
+				fmt.Fprintf(&b, "\n  %s (execution %s): started %s; its program has ended and its result is not known", r.SessionID, r.ExecutionID, r.Started)
+			}
 		} else {
 			working++
-			fmt.Fprintf(&b, "\n  %s (execution %s): working since %s", r.SessionID, r.ExecutionID, r.Started)
+			fmt.Fprintf(&b, "\n  %s (execution %s): started %s; working", r.SessionID, r.ExecutionID, r.Started)
 		}
 	}
-	if working == 0 {
-		b.WriteString("\nNo run is working: close it with interrupt_execution in Chat (use its execution id), or go on with --force; nothing that works is lost.")
-	} else {
+	if n := st.InFlight - len(list); n > 0 {
+		fmt.Fprintf(&b, "\n  and %d more, not listed", n)
+	}
+	if working == 0 && len(list) == st.InFlight {
+		if hasOpenCodeNoAnswer {
+			b.WriteString("\nNo run is working: close the OpenCode run with interrupt_execution in Chat (use its execution id), or go on with --force; nothing that works is lost.")
+		} else {
+			b.WriteString("\nNo run is working: go on with --force; nothing that works is lost.")
+		}
+	} else if working > 0 {
 		b.WriteString("\n--force ends the Bridge's watching of a working run: an OpenCode run is not aborted and may go on; a Claude Code run is sent SIGINT and then SIGTERM, and a child that does not stop is left running (never killed).")
 	}
 	return b.String()

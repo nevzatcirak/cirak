@@ -54,6 +54,7 @@ type upHarness struct {
 	serving      string
 	inFlight     int
 	inFlightRuns []execution.InFlightRun
+	probeUnres   []execution.UnresolvedRun
 	probeErr     error
 	socket       string
 
@@ -112,7 +113,7 @@ func (h *upHarness) deps() upgradeDeps {
 			if h.probeErr != nil {
 				return admin.Report{}, h.probeErr
 			}
-			return admin.Report{Protocol: 1, Version: h.serving, Status: admin.Status{InFlight: h.inFlight, InFlightRuns: h.inFlightRuns}}, nil
+			return admin.Report{Protocol: 1, Version: h.serving, Status: admin.Status{InFlight: h.inFlight, InFlightRuns: h.inFlightRuns, Unresolved: h.probeUnres}}, nil
 		},
 		stop: func(context.Context) error {
 			h.stopCalls++
