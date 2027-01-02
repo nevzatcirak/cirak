@@ -102,17 +102,17 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 			}
 		}
 	}
-	taken := map[string]bool{}
-	for _, r := range all {
-		taken[strings.ToLower(strings.ReplaceAll(r.Name, " ", "-"))] = true
-	}
-	var loose []sessionRow // the sessions that are an agent of no project: each has a name of the desk's list (ONE-AGENT, D267 point 1)
-	for _, s := range sessions {
-		if !s.IsAgent && !s.Archived {
-			loose = append(loose, s)
+	var agentNames []string // the raw names of the project agents: a session never takes one of them
+	for _, p := range m.Rows {
+		if projectName(p.Name) {
+			for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
+				for _, a := range ws.Agents {
+					agentNames = append(agentNames, a.Name)
+				}
+			}
 		}
 	}
-	given := sessionAgentNames(loose, taken)
+	given := d.sessionNames(ctx, agentNames) // one place, one pool: the map reads the same names
 	for _, s := range sessions {
 		if s.IsAgent || s.Archived {
 			continue
@@ -128,7 +128,7 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 		} else if s.Harness == "claudecode" {
 			r.Where = l.T("v6.terminal")
 		}
-		nm := given[s.ID]
+		nm := nameOf(given, s.ID, s.Title)
 		r.Name = displayName(nm)
 		r.FaceSrc, r.Letter = agentFace(nm)
 		r.Job, r.NoJob = l.T("home.table.nojob"), true

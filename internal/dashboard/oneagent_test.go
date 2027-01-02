@@ -119,9 +119,22 @@ func nameSet(body string) string {
 
 func TestTheNameOfASessionIsAFunctionOfItsIdAndWhoIsThere(t *testing.T) {
 	last := crafts.List[len(crafts.List)-1].Name
-	got := sessionAgentNames([]sessionRow{{ID: "b", Title: "fix it"}, {ID: "a", Title: "fix it"}, {ID: "c", Title: strings.ToUpper(last[:1]) + last[1:]}, {ID: ""}}, map[string]bool{"nightingale": true})
-	if got["a"] != "hopper" || got["b"] == "hopper" || got["b"] == "" || got["c"] != last || len(got) != 3 {
-		t.Errorf("names %v: the oldest id has the first free name, a title that is a name of the list is that name, a taken name is not given", got)
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	// the order is the time a session began (the younger id "a" is the older session), the id only breaks a tie, a session of no known time comes last
+	got := sessionAgentNames([]nameIn{{ID: "b", Title: "x", Created: t0}, {ID: "a", Title: "x", Created: t0.Add(time.Hour)}, {ID: "z", Title: "x"}, {ID: "c", Title: strings.ToUpper(last[:1]) + last[1:], Created: t0}, {ID: ""}}, map[string]bool{"nightingale": true})
+	start := func(id string, used map[string]bool) string { return startName(id, used) }
+	if got["b"] != start("b", map[string]bool{"nightingale": true, last: true}) && got["b"] != start("b", map[string]bool{"nightingale": true}) || got["c"] != last || len(got) != 4 {
+		t.Errorf("names %v", got)
+	}
+	if got["a"] == got["b"] || got["z"] == got["a"] || got["z"] == got["b"] || got["z"] == last {
+		t.Errorf("a name stands twice: %v", got)
+	}
+	// a session that is new takes no name of an older one: the older names do not change when it comes
+	more := sessionAgentNames([]nameIn{{ID: "b", Title: "x", Created: t0}, {ID: "a", Title: "x", Created: t0.Add(time.Hour)}, {ID: "z", Title: "x"}, {ID: "c", Title: strings.ToUpper(last[:1]) + last[1:], Created: t0}, {ID: "0", Title: "x", Created: t0.Add(2 * time.Hour)}}, map[string]bool{"nightingale": true})
+	for _, id := range []string{"a", "b", "c"} {
+		if more[id] != got[id] {
+			t.Errorf("%s was %q and is %q when a newer session came", id, got[id], more[id])
+		}
 	}
 	for _, n := range got {
 		if n == "nightingale" {

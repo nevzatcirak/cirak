@@ -6,7 +6,6 @@ import (
 	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 	"unicode"
 
@@ -124,11 +123,12 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 			}
 		}
 	}
-	taken := map[string]bool{}
+	var agentNames []string
 	for _, a := range all {
-		taken[strings.ToLower(strings.ReplaceAll(a.Agent, " ", "-"))] = true
+		agentNames = append(agentNames, a.Agent)
 	}
-	all = append(all, d.openCodeRows(rows, taken)...)
+	given := d.sessionNames(ctx, agentNames) // the same names Home shows (FIX-3245)
+	all = append(all, d.openCodeRows(rows, given)...)
 	sort.SliceStable(all, func(i, j int) bool { // who works first, then who worked last
 		if all[i].working != all[j].working {
 			return all[i].working
@@ -270,18 +270,11 @@ type SessionLiveSource interface {
 // openCodeRows are the rows of the person's OpenCode sessions whose run Cirak started, now or last (D250 Q1 (a)): one per session of rows that is OpenCode's, not archived and known to the
 // source. The name is the session's title as a job title is cut, else "OpenCode"; the picture is OpenCode's own mark (two letters, never a face); the link is the session's own page. A
 // run that waits for a permission works and waits. Nothing but what steps holds and the session's own state, title and time is read.
-func (d *dash) openCodeRows(rows []Session, taken map[string]bool) []liveAgent {
+func (d *dash) openCodeRows(rows []Session, given map[string]string) []liveAgent {
 	if d.liveOC == nil {
 		return nil
 	}
 	var out []liveAgent
-	var loose []sessionRow
-	for _, r := range rows {
-		if r.Harness == harnessOpenCode && !r.Archived {
-			loose = append(loose, sessionRow{ID: r.ID, Title: r.Title})
-		}
-	}
-	given := sessionAgentNames(loose, taken) // ONE-AGENT (#3213): a name of the desk's list, the same as Home's
 	for _, r := range rows {
 		if r.Harness != harnessOpenCode || r.Archived {
 			continue
@@ -291,7 +284,7 @@ func (d *dash) openCodeRows(rows []Session, taken map[string]bool) []liveAgent {
 		if href == "" || !ok {
 			continue
 		}
-		name, project := displayName(given[r.ID]), sessionPlace(r.Root)
+		name, project := displayName(nameOf(given, r.ID, r.Title)), sessionPlace(r.Root)
 		if project == "" {
 			project = "OpenCode"
 		}
@@ -317,7 +310,7 @@ func (d *dash) openCodeRows(rows []Session, taken map[string]bool) []liveAgent {
 		if !v.working && snap.End != nil {
 			v.End = &liveEnd{Kind: snap.End.Kind, Limit: snap.End.Limit, At: liveTime(snap.End.At)}
 		}
-		v.Face, v.Letter = agentFace(given[r.ID])
+		v.Face, v.Letter = agentFace(nameOf(given, r.ID, r.Title))
 		v.ShortJob = cleanShortJob(cleanJobTitle(r.Title)) // the job in words, when it is short enough; the name is never the title
 		out = append(out, v)
 	}

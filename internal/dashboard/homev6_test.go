@@ -135,7 +135,7 @@ func TestSessionsWithoutAProjectAndClaudeSessionsInATerminalHaveARow(t *testing.
 		{Harness: "opencode", ID: "ses_old", Title: "Old one", Root: "/srv/a/three", State: "idle", LastActivity: v6Clock.Add(-72 * time.Hour)},
 	}}
 	b := v6Home(t, src, v6Model())
-	for _, want := range []string{"no project", "in a terminal", `/faces/hopper.svg`, `/faces/katipcelebi.svg`, "Fix the build", "Write the docs"} {
+	for _, want := range []string{"no project", "in a terminal", `<span class="face"><img src="/faces/`, "Fix the build", "Write the docs"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("Home lacks %q", want)
 		}
