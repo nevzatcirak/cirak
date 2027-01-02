@@ -47,8 +47,9 @@ func TestStopNamesAWorkingRunAndSaysWhatForceDoes(t *testing.T) {
 		"started " + started + "; working",
 		"--force ends the Bridge's watching",
 		"OpenCode run is not aborted and may go on",
-		"Claude Code run is sent SIGINT and then SIGTERM",
-		"never killed",
+		"Claude Code run on this host is sent SIGINT and then SIGTERM",
+		"ends with the service, so what it was doing is lost",
+		"does not watch it again",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("refusal lacks %q:\n%s", want, out)

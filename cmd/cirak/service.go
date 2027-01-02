@@ -692,7 +692,7 @@ func inFlightLines(st admin.Status) string {
 			b.WriteString("\nNo run is working: go on with --force; nothing that works is lost.")
 		}
 	} else if working > 0 {
-		b.WriteString("\n--force ends the Bridge's watching of a working run: an OpenCode run is not aborted and may go on; a Claude Code run is sent SIGINT and then SIGTERM, and a child that does not stop is left running (never killed).")
+		b.WriteString("\n--force ends the Bridge's watching of a working run: an OpenCode run is not aborted and may go on in its session, and the Bridge does not watch it again; a Claude Code run on this host is sent SIGINT and then SIGTERM, and what is left of it ends with the service, so what it was doing is lost.")
 	}
 	return b.String()
 }
