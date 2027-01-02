@@ -130,7 +130,12 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 			}
 		}
 	}
-	all = append(all, d.openCodeRows(rows)...)
+	var agentNames []string
+	for _, a := range all {
+		agentNames = append(agentNames, a.Agent)
+	}
+	given := d.sessionNames(ctx, agentNames) // the same names Home shows (FIX-3245)
+	all = append(all, d.openCodeRows(rows, given)...)
 	sort.SliceStable(all, func(i, j int) bool { // who works first, then who worked last
 		if all[i].working != all[j].working {
 			return all[i].working
@@ -234,8 +239,14 @@ var liveSessionsWait = 2 * time.Second
 // liveSessionRows is the Bridge's list of sessions for the person, read once and bounded; nil when the source is the null one, fails or does not answer in time. The read runs in its own
 // goroutine so that a source that ignores its context cannot hold the page either.
 func (d *dash) liveSessionRows(ctx context.Context) []Session {
+	rows, _ := d.liveSessionRowsRead(ctx)
+	return rows
+}
+
+// liveSessionRowsRead is liveSessionRows that says whether the list was read: ok is false when it failed or did not answer in time (an empty list that was read is ok).
+func (d *dash) liveSessionRowsRead(ctx context.Context) ([]Session, bool) {
 	if _, none := d.src.(NullSource); none {
-		return nil
+		return nil, true
 	}
 	c, cancel := context.WithTimeout(ctx, liveSessionsWait)
 	defer cancel()
@@ -251,11 +262,11 @@ func (d *dash) liveSessionRows(ctx context.Context) []Session {
 	select {
 	case r := <-ch:
 		if r.err != nil {
-			return nil
+			return nil, false
 		}
-		return r.rows
+		return r.rows, true
 	case <-c.Done():
-		return nil
+		return nil, false
 	}
 }
 
@@ -272,7 +283,7 @@ type SessionLiveSource interface {
 // openCodeRows are the rows of the person's OpenCode sessions whose run Cirak started, now or last (D250 Q1 (a)): one per session of rows that is OpenCode's, not archived and known to the
 // source. The name is the session's title as a job title is cut, else "OpenCode"; the picture is OpenCode's own mark (two letters, never a face); the link is the session's own page. A
 // run that waits for a permission works and waits. Nothing but what steps holds and the session's own state, title and time is read.
-func (d *dash) openCodeRows(rows []Session) []liveAgent {
+func (d *dash) openCodeRows(rows []Session, given map[string]string) []liveAgent {
 	if d.liveOC == nil {
 		return nil
 	}
@@ -286,11 +297,11 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 		if href == "" || !ok {
 			continue
 		}
-		name := cleanJobTitle(r.Title)
-		if name == "" {
-			name = "OpenCode"
+		name, project := displayName(nameOf(given, r.ID, r.Title)), sessionPlace(r.Root)
+		if project == "" {
+			project = "OpenCode"
 		}
-		v := liveAgent{Project: "OpenCode", Agent: name, Href: href, Letter: "OC", Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
+		v := liveAgent{Project: project, Agent: name, Href: href, Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
 		st := stateOfSession(i18n.EN, sessionRow{State: r.State, Archived: r.Archived}, v.last, d.now()) // the kind is a closed word: the language does not matter
 		v.Kind, v.Waiting = string(st.Kind), st.Kind == StateWaits
 		switch r.State {
@@ -312,6 +323,8 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 		if !v.working && snap.End != nil {
 			v.End = &liveEnd{Kind: snap.End.Kind, Limit: snap.End.Limit, At: liveTime(snap.End.At)}
 		}
+		v.Face, v.Letter = agentFace(nameOf(given, r.ID, r.Title))
+		v.ShortJob = cleanShortJob(cleanJobTitle(r.Title)) // the job in words, when it is short enough; the name is never the title
 		out = append(out, v)
 	}
 	return out

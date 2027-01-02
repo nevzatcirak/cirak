@@ -411,3 +411,23 @@ func TestListLimitSendsTheLimitAndListKeepsTheDefault(t *testing.T) {
 		t.Fatalf("limits sent = %q, want [1001 \"\"]", got)
 	}
 }
+
+// FIX-3245: the time a session began (time.created) is read as tolerantly as the update time; none is invented
+func TestSessionCreatedAtIsTolerant(t *testing.T) {
+	var s Session
+	if err := json.Unmarshal([]byte(`{"id":"ses_a","time":{"created":1767225600000,"updated":1768003200000}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.CreatedAt(); !ok || !got.Equal(time.UnixMilli(1767225600000)) || got.Location() != time.UTC {
+		t.Fatalf("%v %v", got, ok)
+	}
+	for name, body := range map[string]string{"none": `{"id":"a"}`, "string": `{"id":"a","time":{"created":"2026"}}`, "zero": `{"id":"a","time":{"created":0}}`, "neg": `{"id":"a","time":{"created":-5}}`, "huge": `{"id":"a","time":{"created":1e30}}`, "null": `{"id":"a","time":{"created":null}}`, "updated only": `{"id":"a","time":{"updated":1768003200000}}`} {
+		var v Session
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := v.CreatedAt(); ok {
+			t.Errorf("%s: a creation time was invented", name)
+		}
+	}
+}

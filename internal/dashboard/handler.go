@@ -240,6 +240,8 @@ type Options struct {
 	WorkerAdd WorkerAddSource
 	// Logins is the read-only list of the Claude logins that ended (LOGIN-ENDED, #2951): Home says each once, whatever number of agents used it. Nil: Home says none.
 	Logins LoginsSource
+	// NamesFile (D270, #3263) is the record of the names of sessions: an absolute path in the Bridge's state directory, 0600. Empty: no record, the names are worked out as in #3245.
+	NamesFile string
 }
 
 func routes(src Source, opts Options) []Route {

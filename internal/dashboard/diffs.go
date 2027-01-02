@@ -433,6 +433,13 @@ func (c *flightCache[V]) get(ctx context.Context, key string, load func(context.
 	return e.res, e.err
 }
 
+// forget drops the entry of key, whatever it holds: the next get loads again.
+func (c *flightCache[V]) forget(key string) {
+	c.mu.Lock()
+	delete(c.m, key)
+	c.mu.Unlock()
+}
+
 // evict drops finished entries, oldest first, until the cache has room.
 func (c *flightCache[V]) evict() {
 	for len(c.m) >= c.max {
