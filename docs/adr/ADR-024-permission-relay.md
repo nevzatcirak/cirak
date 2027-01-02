@@ -27,6 +27,10 @@ and questions from Chat under a server-enforced policy; it supersedes the D15 Q1
 stays in force** (per-call claude.ai approval while policy mode is on). The A2 slices are not implemented yet (rc.6 lane); nothing in this ADR
 changes in behaviour until they are merged, and enabling policy mode on a host stays a maintainer exception (D12 (b), D19).
 
+**Amendment A3 (PROPOSED, D268, D269, 2027-01-02):** [ADR-024-A3-allow-once-from-the-console.md](ADR-024-A3-allow-once-from-the-console.md): the
+console's signed-in person allows ONE OpenCode request once, or refuses it; never `always`. Chat stays at `reject` (`reply_permission` unchanged).
+Off by default; it needs `permission.incarnation: observed`, every step of 4.2 above, and the live check before it may be turned on (D269).
+
 **Acceptance note (2026-11-12, planner task #205).** The Planning Desk accepted
 this ADR under decision D12 (issue #117): PR #162 was merged (`479e917`) after
 independent reviews #179 (B) and #197 (A), both PASS-WITH-NITS with no open
