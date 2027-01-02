@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -365,6 +366,21 @@ type UnresolvedRun struct {
 	ExecutionID string `json:"execution_id"`
 }
 
+// InFlightRun names one execution that counts as in flight, for the operator guard (#3211). It carries closed,
+// bounded identifiers and one closed word only: no title, prompt or path.
+const (
+	InFlightWorking   = "working"
+	InFlightNoAnswer  = "no_answer"
+	MaxInFlightListed = 10
+)
+
+type InFlightRun struct {
+	SessionID   string `json:"session_id"`
+	ExecutionID string `json:"execution_id"`
+	Started     string `json:"started"`
+	State       string `json:"state"`
+}
+
 // InFlight returns the number of executions a restart would lose: every run
 // whose state is not terminal (submitting, running or unknown). It is the
 // read-only source of the ADR-029 S3 restart guard, never a release or a
@@ -386,6 +402,40 @@ func (m *Manager) InFlight() int {
 		x.mu.Unlock()
 	}
 	return n
+}
+
+// InFlightRuns names up to MaxInFlightListed of the executions InFlight counts, with the same lock order: it copies the run pointers
+// under m.mu and then locks each run alone. A run whose state is unknown after its monitor ended and whose last good look found the
+// harness idle (and not alive) is no_answer; every other run counted in flight is working.
+func (m *Manager) InFlightRuns() []InFlightRun {
+	m.mu.Lock()
+	runs := make([]*run, 0, len(m.runs))
+	for _, x := range m.runs {
+		runs = append(runs, x)
+	}
+	m.mu.Unlock()
+	out := make([]InFlightRun, 0, len(runs))
+	for _, x := range runs {
+		x.mu.Lock()
+		if !terminal(x.view.State) {
+			word := InFlightWorking
+			if x.view.State == "unknown" && x.monitorDone && x.lastLookOK && !x.lastAlive && x.lastIdle {
+				word = InFlightNoAnswer
+			}
+			out = append(out, InFlightRun{SessionID: x.view.SessionID, ExecutionID: x.view.ID, Started: x.view.Started.UTC().Format(time.RFC3339), State: word})
+		}
+		x.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Started != out[j].Started {
+			return out[i].Started < out[j].Started
+		}
+		return out[i].ExecutionID < out[j].ExecutionID
+	})
+	if len(out) > MaxInFlightListed {
+		out = out[:MaxInFlightListed]
+	}
+	return out
 }
 func promptFingerprint(prompt, model, agent string) [32]byte {
 	h := sha256.New()

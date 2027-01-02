@@ -589,6 +589,9 @@ func (s *service) guard(ctx context.Context, force bool) error {
 	}
 	if n > 0 {
 		msg := fmt.Sprintf("%d execution(s) in flight; use --force to stop anyway", n)
+		if h := inFlightLines(st); h != "" {
+			msg += h
+		}
 		if h := unresolvedHelp(st, s.cfg.AdminSocket); h != "" {
 			msg += "\n" + h
 		}
@@ -609,6 +612,8 @@ func (s *service) inflight(ctx context.Context) (admin.Status, error) {
 var (
 	unresolvedSessionPattern   = regexp.MustCompile(`^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	unresolvedExecutionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	inFlightOpenCodePattern    = regexp.MustCompile(`^opencode:ses[A-Za-z0-9_-]{1,253}$`)
+	inFlightStartedPattern     = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)
 )
 
 // maxUnresolvedPrinted bounds what the client prints, whatever the server sent.
@@ -627,6 +632,56 @@ func validUnresolved(in []execution.UnresolvedRun) []execution.UnresolvedRun {
 		}
 	}
 	return out
+}
+
+// validInFlightRuns keeps only the runs whose session, execution, start time and closed word have the closed forms, at most
+// maxUnresolvedPrinted: a socket peer's text is never printed unvalidated.
+func validInFlightRuns(in []execution.InFlightRun) []execution.InFlightRun {
+	var out []execution.InFlightRun
+	for _, u := range in {
+		if len(out) == maxUnresolvedPrinted {
+			break
+		}
+		if !unresolvedSessionPattern.MatchString(u.SessionID) && !inFlightOpenCodePattern.MatchString(u.SessionID) {
+			continue
+		}
+		if !unresolvedExecutionPattern.MatchString(u.ExecutionID) || !inFlightStartedPattern.MatchString(u.Started) {
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339, u.Started); err != nil {
+			continue
+		}
+		if u.State != execution.InFlightWorking && u.State != execution.InFlightNoAnswer {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// inFlightLines names the bounded in-flight runs in plain words, validated; it adds what to do when every counted run is no_answer,
+// or what --force really does when one works. Empty when the server sent no list (an older server) or none is valid.
+func inFlightLines(st admin.Status) string {
+	list := validInFlightRuns(st.InFlightRuns)
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	working := 0
+	for _, r := range list {
+		if r.State == execution.InFlightNoAnswer {
+			fmt.Fprintf(&b, "\n  %s (execution %s): no answer since %s; its harness says it is idle", r.SessionID, r.ExecutionID, r.Started)
+		} else {
+			working++
+			fmt.Fprintf(&b, "\n  %s (execution %s): working since %s", r.SessionID, r.ExecutionID, r.Started)
+		}
+	}
+	if working == 0 {
+		b.WriteString("\nNo run is working: close it with interrupt_execution in Chat (use its execution id), or go on with --force; nothing that works is lost.")
+	} else {
+		b.WriteString("\n--force ends the Bridge's watching of a working run: an OpenCode run is not aborted and may go on; a Claude Code run is sent SIGINT and then SIGTERM, and a child that does not stop is left running (never killed).")
+	}
+	return b.String()
 }
 
 // socketArg is " --socket <path>" for a configured admin socket whose path needs no shell quoting, else "" (the command then resolves the socket itself).

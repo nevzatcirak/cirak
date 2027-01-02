@@ -727,7 +727,11 @@ func (u *upgrader) idleCheck() error {
 		return skip(fmt.Sprintf("%d session guard(s) are held by an unresolved run (cirak status names the release command)", n))
 	}
 	if report.Status.InFlight > 0 {
-		return skip(fmt.Sprintf("%d execution(s) in flight", report.Status.InFlight))
+		reason := fmt.Sprintf("%d execution(s) in flight", report.Status.InFlight)
+		if h := inFlightLines(report.Status); h != "" {
+			reason += h
+		}
+		return skip(reason)
 	}
 	return nil
 }
@@ -969,7 +973,11 @@ func (u *upgrader) guard() error {
 		return u.unknownInflight()
 	}
 	if report.Status.InFlight > 0 {
-		return fmt.Errorf("%d execution(s) in flight; use --force to stop anyway", report.Status.InFlight)
+		msg := fmt.Sprintf("%d execution(s) in flight; use --force to stop anyway", report.Status.InFlight)
+		if h := inFlightLines(report.Status); h != "" {
+			msg += h
+		}
+		return errors.New(msg)
 	}
 	return nil
 }
