@@ -9,7 +9,7 @@ image pinned by digest. Here they are step 0 and are only named.
 
 ## 0. What can and cannot be run on `main` (read this first)
 
-**The Bridge does not use the Docker provider.** `workspace.provider docker` with a complete configuration ends in
+**Out of date, kept as the record of that day: the Bridge uses the Docker provider now** (`cmd/cirak/workspaceruntime.go` builds it, and a workspace is made with `create_session` with a project). What follows is what was true when this runbook was written: `workspace.provider docker` with a complete configuration ends in
 `the Docker provider is built (ADR-038 W2) but the Bridge does not use it yet` (`cmd/cirak/workspace.go`, the last line of `workspaceStartupWith`), and nothing on `main` creates a workspace: there is no `cirak`
 subcommand and no MCP tool that makes one, and `docker.New`, `wslife` and the build step (`internal/workspace/imagebuild`) are called by no `cirak` command (only the wrapper binary `cirak-ws-run` is a command of its own). So **"create a workspace from the `dev`
 template for a small Go repo and see `go version` inside" cannot be done with the shipped binary**. This page marks every step:

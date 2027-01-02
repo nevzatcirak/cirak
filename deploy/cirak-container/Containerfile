@@ -1,4 +1,4 @@
-# Status: experimental, not supported, not shipped (ADR-038 A1 slice CC1, task #1394; the first install way, A17, DOCKER-4). No workflow of this repository builds or publishes this image yet: the TEXT of the
+# Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes. No image is published yet (ADR-038 A1 slice CC1, task #1394; the first install way, A17, DOCKER-4). No workflow of this repository builds or publishes this image yet: the TEXT of the
 # workflow the desk adds is docs/deploy/image-workflow.yml.txt (a person starts it with a release tag; the image is signed by its digest). A test in CI builds this file WITHOUT publishing.
 # UNVERIFIED: how a container user is allowed to use the rootless cirak-ws daemon's socket (ADR-038 A1 1.2 item 4), and whether this image runs the Bridge at all
 # on a read-only root filesystem. The Cirak container does not ship without a mount that gives it that socket and no other daemon access.

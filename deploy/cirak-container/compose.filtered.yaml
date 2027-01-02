@@ -1,4 +1,4 @@
-# Status: experimental, not supported, not shipped (ADR-038 A17, DOCKER-1 DF-1/DF-2, DOCKER-3). One file for Cirak in a container with the Docker socket held by a filter, for a ROOTLESS daemon.
+# Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes. No image is published yet (ADR-038 A17, DOCKER-1 DF-1/DF-2, DOCKER-3). One file for Cirak in a container with the Docker socket held by a filter, for a ROOTLESS daemon.
 #
 # Services: `docker-filter` is the ONLY holder of the daemon's socket (one dedicated directory, read-only; never the rootful /var/run/docker.sock); it has no network at all, a read-only
 # root, no capability, and its own uid. `cirak-init` runs once and writes the first configuration, a connector token (0600, never printed) and a certificate for the private address.

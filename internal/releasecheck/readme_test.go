@@ -16,21 +16,23 @@ func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
 		"do so inside a container",                             // the workspace runtime is the host by default
 		"Tokens are entered once and are never",                // `cirak connect --show-token` prints the connector's token on a terminal
 		"Keep every project in its own container.**",           // only with the container runtime
+		"a workspace also opens in VS Code in the browser",     // D257: a workspace's editor cannot open in a browser by any setting yet
+		"`cirak/<workspace>/<agent>`",                          // the branch name since D168 is <type>/cirak-<workspace>[-<agent>]
+		"v0.1.0-rc.",                                           // the version is written nowhere: the install asks GitHub for the newest release
 	} {
 		if strings.Contains(readme, wrong) {
 			t.Errorf("the README still says %q", wrong)
 		}
 	}
 	for _, want := range []string{
-		"with a token",                                    // the connector needs the token
-		"your sign-in",                                    // the console sits behind a sign-in the user sets up
-		"in a container",                                  // agents in a container workspace
-		"`cirak/<workspace>/<agent>`",                     // the branch the Bridge names itself, never main
-		"releases/download/v0.1.0-rc.",                    // a release candidate is installed by its tag: GitHub's latest skips pre-releases
-		"--version v0.1.0-rc.",                            // install.sh's default is the latest release, which a pre-release is not
-		"(https://github.com/nevzatcirak/cirak/releases)", // where the newest tag is: the link itself, not the download URL
+		"with a token",                      // the connector needs the token
+		"your sign-in",                      // the console sits behind a sign-in the user sets up
+		"in a container",                    // agents in a container workspace
+		"`feat/cirak-shop`",                 // the branch the Bridge names itself (<type>/cirak-<workspace>), never main
+		"releases/download/$TAG/install.sh", // a release candidate is installed by its tag: GitHub's latest skips pre-releases
+		"--version \"$TAG\"",                // install.sh's default is the latest release, which a pre-release is not
+		"releases?per_page=1",               // the tag is asked of GitHub (the newest release, a candidate too), never written in the page
 		"A GitHub login that you connect for an agent's own use does", // the connected login is given to the workspace
-		"When you set it up, a workspace also opens in VS Code",       // code-server is off by default
 		"once you choose the container runtime",                       // the container is a choice
 		"docs/deploy/CONSOLE.md",                                      // the console guide
 	} {
@@ -91,7 +93,7 @@ func TestTheReadmeInstallIsShortAndTheDrawingIsThere(t *testing.T) {
 			t.Errorf("the README does not show %s", img)
 		}
 	}
-	i := strings.Index(readme, "## Install")
+	i := strings.Index(readme, "## Install on the host")
 	j := strings.Index(readme[i+1:], "\n## ")
 	if i < 0 || j < 0 {
 		t.Fatal("no Install part")

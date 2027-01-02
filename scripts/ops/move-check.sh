@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Status: experimental, not supported, not shipped (MOVE-PLAN, task #3149, D258). The reading half of docs/deploy/MOVE_TO_DOCKER.md.
+# Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes. (MOVE-PLAN, task #3149, D258). The reading half of docs/deploy/MOVE_TO_DOCKER.md.
 #
 #   bash scripts/ops/move-check.sh [--data DIR] [--apps DIR] [--dir DIR] [--subnet A.B.C.D/N] [--console-port N] [--daemon-user NAME] [--min-mem-mib N] [--min-disk-gib N]
 #

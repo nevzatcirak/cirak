@@ -87,18 +87,20 @@ type Execution struct {
 	ModelRan      string `json:"model_ran,omitempty"`
 	ModelRanShort string `json:"model_ran_short,omitempty"`
 	// ModelFrom says where Model came from: "prompt" (named in this prompt, which is now the agent's model for later ones), "agent" (the agent's kept model) or absent (the configured default).
-	ModelFrom      string        `json:"model_from,omitempty"`
-	Agent          string        `json:"agent,omitempty"`
-	State          string        `json:"state"`
-	Error          string        `json:"error,omitempty"`
-	Started        time.Time     `json:"started_at"`
-	Updated        time.Time     `json:"updated_at"`
-	Ended          *time.Time    `json:"ended_at,omitempty"`
-	Unresolved     *Unresolved   `json:"unresolved,omitempty"`
-	MonitorEndedAt *time.Time    `json:"monitor_ended_at,omitempty"`
-	ReconciledAt   *time.Time    `json:"reconciled_at,omitempty"`
-	LocalFailure   *LocalFailure `json:"local_failure,omitempty"`
-	Liveness       *Liveness     `json:"liveness,omitempty"`
+	ModelFrom      string      `json:"model_from,omitempty"`
+	Agent          string      `json:"agent,omitempty"`
+	State          string      `json:"state"`
+	Error          string      `json:"error,omitempty"`
+	Started        time.Time   `json:"started_at"`
+	Updated        time.Time   `json:"updated_at"`
+	Ended          *time.Time  `json:"ended_at,omitempty"`
+	Unresolved     *Unresolved `json:"unresolved,omitempty"`
+	MonitorEndedAt *time.Time  `json:"monitor_ended_at,omitempty"`
+	// MonitorUntil is the latest time the Bridge follows this run in the background (the window, or monitor_max past it while the run shows signs of life); send_prompt says it (OC-RUN, #3177).
+	MonitorUntil *time.Time    `json:"monitor_until,omitempty"`
+	ReconciledAt *time.Time    `json:"reconciled_at,omitempty"`
+	LocalFailure *LocalFailure `json:"local_failure,omitempty"`
+	Liveness     *Liveness     `json:"liveness,omitempty"`
 	// Limits is what THIS run may use (RUN-LIMITS, #2773): turns and minutes. Said by send_prompt for a Claude Code session; absent elsewhere.
 	Limits *RunLimits `json:"limits,omitempty"`
 	// RetryAttemptSince is the ADR-017 A2 first observation of the current retry
@@ -227,6 +229,15 @@ type run struct {
 	stepSeen map[string]uint8
 	// BUG-UNKNOWN-BUSY (#993): the history read failure classes already logged for this run (a probe repeats every interval). Guarded by mu.
 	historyFailuresLogged map[string]bool
+	// OC-RUN (#3177): what the last looks saw, guarded by mu. quietSince is the start of the streak of looks that found nothing alive (native not busy or retrying, no permission
+	// pending, the newest message not written to since the look before, or the read failed); quietLooks counts them. One look that is not quiet clears it. lastAlive and lastLookOK
+	// are the last look's answer (the settlement of interrupt_execution reads them); progressAt is the newest time the native side wrote to the run's messages.
+	quietSince time.Time
+	quietLooks int
+	lastAlive  bool
+	lastIdle   bool // the last look read the status as idle or left the session out
+	lastLookOK bool
+	progressAt time.Time
 	// CONSOLE-S5a: the manager to tell when the state changes, the title the native session had when the run began, and the state last told. Guarded by mu.
 	mgr     *Manager
 	title   string
@@ -290,6 +301,8 @@ type Manager struct {
 	// monitorMax is how long the monitor follows a run that is still natively busy when timeout passes (0: it does not). Set by
 	// NewWithLiveness; New keeps the single 5 minute window.
 	monitorMax time.Duration
+	// settled is, per native session, the end of the newest run interrupt_execution settled (OC-RUN, #3177); guarded by mu.
+	settled map[string]time.Time
 }
 
 func New(r Runner) *Manager { return NewWithTiming(r, 5*time.Minute, 500*time.Millisecond) }
@@ -464,8 +477,10 @@ retry:
 		return Execution{}, false, &Error{Code: "FORBIDDEN", Message: "session is archived", Reason: "session_archived"}
 	}
 	if m.busy[session] != "" || m.lifecycle[session] != "" {
+		holder := m.busy[session]
+		held := m.runs[holder]
 		m.mu.Unlock()
-		return Execution{}, false, Fail("SESSION_BUSY", "session has an active or uncertain execution")
+		return Execution{}, false, m.busyError(holder, held)
 	}
 	if spec.Validate != nil && !validated {
 		m.mu.Unlock()
@@ -566,7 +581,7 @@ retry:
 		release()
 		return Execution{}, false, err
 	}
-	if opencode.UnfinishedAssistant(history) {
+	if opencode.UnfinishedAssistant(history) && !m.abandonedOnly(session, history) {
 		release()
 		return Execution{}, false, Fail("SESSION_BUSY", "unfinished native assistant message")
 	}
@@ -592,7 +607,7 @@ retry:
 	// The epoch armed BEFORE the prompt is submitted: if the instance is replaced before the native write
 	// lands, the run carries the old epoch and stays unverifiable (A1.3(c)).
 	submitEpoch := m.admissionEpoch(ctx)
-	x := &run{native: session, runner: r, model: spec.Model, agent: spec.Agent, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, mgr: m, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), Model: spec.Model, Agent: spec.Agent, State: "submitting", Started: now, Updated: now}}
+	x := &run{native: session, runner: r, model: spec.Model, agent: spec.Agent, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, mgr: m, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), Model: spec.Model, Agent: spec.Agent, State: "submitting", Started: now, Updated: now, MonitorUntil: m.monitorUntil(now)}}
 	x.view.SetOwner(ownerFrom(ctx))
 	m.mu.Lock()
 	if m.closed {
@@ -603,6 +618,7 @@ retry:
 	m.nextIndex++
 	x.index = m.nextIndex
 	m.runs[id] = x
+	delete(m.settled, session)
 	m.keys[k] = id
 	m.fingerprints[k] = hash
 	m.wg.Add(1)
@@ -738,7 +754,7 @@ func (m *Manager) work(x *run, prompt string) {
 			return
 		}
 		if time.Since(started) >= m.timeout {
-			if !m.followsPastTheWindow(x) {
+			if m.monitorShouldEnd(x) {
 				x.mu.Lock()
 				if !terminal(x.view.State) {
 					unresolved(x, "MONITOR_EXPIRED", "background monitor expired; native work may continue", time.Now().UTC(), false)
@@ -764,16 +780,39 @@ func (m *Manager) work(x *run, prompt string) {
 	}
 }
 
-// followsPastTheWindow reports whether the last probe saw the run natively working: running (native busy or retry) or waiting for
-// a permission that may still be answered. Anything else (unknown, an unreadable native, no proof) ends the monitor at the window
-// exactly as before.
-func (m *Manager) followsPastTheWindow(x *run) bool {
+// minQuietLooks is how many looks in a row must have found nothing alive before the monitor may end past the window: one bad look (a read that failed once, a busy native server, a status
+// list that leaves the session out for a moment) never ends it (OC-RUN, #3177).
+const minQuietLooks = 3
+
+// monitorShouldEnd says whether the monitor ends now that the window is over. Without a monitorMax (New, the tests) it ends at the window, as before. With one it goes on until monitorMax
+// (the context's cap) unless the last looks, several in a row and over the no-progress bound, found the run not alive: native neither busy nor retrying, no permission waiting, nothing
+// written to its messages, or the reads failing. What the person sees of a run that is not finished stays the same: unknown, MONITOR_EXPIRED, with the guard kept.
+func (m *Manager) monitorShouldEnd(x *run) bool {
 	if m.monitorMax <= m.timeout {
-		return false
+		return true
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return x.view.State == "running" || x.view.State == "waiting_for_permission"
+	return x.quietLooks >= minQuietLooks && !x.quietSince.IsZero() && m.clock().Sub(x.quietSince) >= m.stallThreshold
+}
+
+// noteLookLocked records one look: alive (native busy or retrying, or a permission pending), the newest progress time the look read (nil when none), or a failed read (ok false). It runs
+// under x.mu. A look that is alive, or in which the newest message moved on, clears the quiet streak; any other look extends it.
+func (x *run) noteLookLocked(now time.Time, ok, alive, idle bool, progress *time.Time) {
+	x.lastLookOK, x.lastAlive, x.lastIdle = ok, alive, idle
+	moved := false
+	if progress != nil && progress.After(x.progressAt) {
+		x.progressAt = *progress
+		moved = true
+	}
+	if alive || moved {
+		x.quietSince, x.quietLooks = time.Time{}, 0
+		return
+	}
+	if x.quietSince.IsZero() {
+		x.quietSince = now
+	}
+	x.quietLooks++
 }
 
 func (m *Manager) observe(ctx context.Context, x *run) bool {
@@ -794,6 +833,93 @@ func (m *Manager) find(id string) (*run, error) {
 		return nil, Fail("NOT_FOUND", "execution not found")
 	}
 	return x, nil
+}
+
+// busyError is the SESSION_BUSY of a session whose guard is held. When the holder is a run whose monitor is over and whose outcome is unknown, it says what to do next (interrupt_execution
+// with that execution settles it when OpenCode says the session is idle or absent and nothing is written any more) and is retryable: that way exists (OC-RUN, #3177). Otherwise it is as
+// before. It takes no lock but the holder's own.
+func (m *Manager) busyError(id string, x *run) error {
+	if x == nil {
+		return Fail("SESSION_BUSY", "session has an active or uncertain execution")
+	}
+	x.mu.Lock()
+	state, over := x.view.State, x.monitorDone
+	x.mu.Unlock()
+	if state == "unknown" && over {
+		return &Error{Code: "SESSION_BUSY", Retryable: true, ExecutionID: id, Message: "session has an uncertain execution (" + id + ", unknown: its monitor ended): call interrupt_execution with that execution_id; it settles the run when OpenCode says the session is idle or absent and nothing is being written any more, then send the prompt again"}
+	}
+	return &Error{Code: "SESSION_BUSY", ExecutionID: id, Message: "session has an active or uncertain execution (" + id + "): wait_execution for it, or interrupt_execution to stop it"}
+}
+
+// monitorUntil is when the background monitor stops following a run that started at t: the window, or monitorMax when that is longer.
+func (m *Manager) monitorUntil(t time.Time) *time.Time {
+	d := m.timeout
+	if m.monitorMax > d {
+		d = m.monitorMax
+	}
+	u := t.Add(d)
+	return &u
+}
+
+// settleable says (under x.mu) that the run may be settled by interrupt_execution: its monitor is over, the look just made read the native side as idle or absent (and not alive), and
+// the newest message of the run has not been written to for the no-progress bound.
+func (m *Manager) settleable(x *run) bool {
+	if !x.monitorDone || !x.lastLookOK || x.lastAlive || !x.lastIdle || x.abortRequested {
+		return false
+	}
+	ref := x.view.Started
+	if x.progressAt.After(ref) {
+		ref = x.progressAt
+	}
+	return m.clock().Sub(ref) >= m.stallThreshold
+}
+
+// abandonedOnly says that every unfinished assistant message of the session was created at or before the end of a run that interrupt_execution settled (the native side was idle or
+// absent and the message quiet): such a message is not a reason to refuse the next prompt. Any newer unfinished message still is. The record is dropped when the prompt is admitted.
+func (m *Manager) abandonedOnly(session string, history []opencode.Message) bool {
+	m.mu.Lock()
+	cutoff, ok := m.settled[session]
+	m.mu.Unlock()
+	if !ok {
+		return false
+	}
+	for _, msg := range history {
+		if msg.Info.Role == "assistant" && msg.Info.Time.Completed <= 0 && msg.Info.Time.Created > cutoff.UnixMilli() {
+			return false
+		}
+	}
+	return true
+}
+
+// settleInterrupted ends the run as interrupted and frees the guard. The caller holds x.mu and has checked settleable.
+func (m *Manager) settleInterrupted(x *run) Execution {
+	now := time.Now().UTC()
+	ended, cutoff := now, now
+	if !x.progressAt.IsZero() {
+		ended, cutoff = x.progressAt.UTC(), x.progressAt.UTC()
+	}
+	m.mu.Lock()
+	if m.settled == nil {
+		m.settled = map[string]time.Time{}
+	}
+	m.settled[x.native] = cutoff // the assistant messages written up to here belong to a turn that was given up: they no longer refuse the next prompt
+	m.mu.Unlock()
+	x.setViewLocked(func(v *Execution) {
+		v.State = "interrupted"
+		v.Updated = now
+		v.Ended = &ended
+		v.Unresolved = nil
+		v.Error = ""
+		v.PermissionRejection = nil
+		v.PendingPermission, v.PendingPermissionCount = nil, nil
+	})
+	m.setLiveness(x, nil)
+	m.mu.Lock()
+	if m.busy[x.native] == x.view.ID {
+		delete(m.busy, x.native)
+	}
+	m.mu.Unlock()
+	return snapshot(x.view)
 }
 
 // Snapshot never calls the native API. MCP uses it to authorize BEFORE reconciliation.
@@ -926,6 +1052,14 @@ func (m *Manager) Interrupt(ctx context.Context, id string) (Execution, error) {
 		v := snapshot(x.view)
 		x.mu.Unlock()
 		return v, Fail("UNKNOWN_OUTCOME", "native identity/state unavailable; interruption not submitted")
+	}
+	// OC-RUN (#3177, ADR-020): a run whose monitor is over, whose native side says idle or absent (read just now) and whose newest message is not written to any more is settled here as
+	// interrupted, with the end the messages show, and the guard is freed: nothing is left to abort. Never by time alone (the look must say idle or absent), never while native is busy,
+	// retrying or has a permission waiting.
+	if m.settleable(x) {
+		v := m.settleInterrupted(x)
+		x.mu.Unlock()
+		return v, nil
 	}
 	requested := x.abortRequested
 	x.mu.Unlock()

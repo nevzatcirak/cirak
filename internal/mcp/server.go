@@ -36,8 +36,11 @@ type Server struct {
 	// writeAfterBody is the write window ServeHTTP gives a request after its body is read; zero means writeDeadlineAfterBody (a test shortens it).
 	writeAfterBody time.Duration
 	Client         *opencode.Client
-	Runs           *execution.Manager
-	Token          string
+	// OpenCodeRoot says whether OpenCode is used at a root (OC-CREATE, #3166: a templated root runs Claude Code in a workspace and is not): discovery does not ask OpenCode about one it is not used for, and such
+	// a root is never the reason a listing is partial. nil: every root is asked, as before.
+	OpenCodeRoot func(path string) bool
+	Runs         *execution.Manager
+	Token        string
 	// ReadOnly denies mutations while a staged ingress shares a native session.
 	ReadOnly bool
 	// Remote binds one expiring credential to this server instance and ACL.

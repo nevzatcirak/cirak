@@ -2,8 +2,7 @@
 
 This page takes you from installing Cirak to a first conversation with Claude, one step at a time. Every flag and every detail is in the [full reference](internal/QUICKSTART_REFERENCE.md).
 
-**The Docker way comes first soon.** Cirak itself in a container, with its agents in containers, becomes the first way to install. Until it is released, install Cirak on the computer as
-below; this page gets a Docker section first when it is.
+**The main way is Docker.** Cirak itself in a container, with its agents in containers, is the way Cirak is meant to be run: see [Install](../README.md#install) in the README (no image is published yet, so it cannot be followed until one is). This page is the way **without containers**, on the computer itself. What is experimental, and off unless you switch it on, is listed under [Experimental, off by default](../README.md#experimental-off-by-default).
 
 **On Windows**, use [Windows (WSL2)](#windows-wsl2) at the end: there is no native Windows build, everything runs inside WSL2.
 
@@ -21,12 +20,12 @@ below; this page gets a Docker section first when it is.
 
 ## 1. Install
 
-Until v0.1.0 there are only release candidates: take the newest tag from the [releases page](https://github.com/nevzatcirak/cirak/releases) and put it in both places.
+Until v0.1.0 there are only release candidates, so the first line asks GitHub for the newest release (`latest` skips release candidates); no version is written in this page.
 
 ```sh
-curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/install.sh -o install.sh
-sh install.sh --version v0.1.0-rc.26
-cirak version
+TAG=$(curl -fsSL 'https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d'"' -f4)
+[ -n "$TAG" ] || echo "could not read the newest release from GitHub (rate limit?): try again later" >&2
+[ -n "$TAG" ] && curl -fsSL "https://github.com/nevzatcirak/cirak/releases/download/$TAG/install.sh" -o install.sh && sh install.sh --version "$TAG" && cirak version
 ```
 
 The script checks the download's checksum (and its signature, when `cosign` is installed) before it installs anything, and puts `cirak` in `~/.local/bin`. From v0.1.0 on,
@@ -76,7 +75,7 @@ It prints what Claude needs: the address (ending in `/mcp`) and the header `Auth
 
 Keep **approval for each call** on for the tools that send a prompt or stop one.
 
-You can connect with OAuth in place of the token too: [OAuth](deploy/OAUTH.md).
+OAuth in place of the token is experimental and off by default: [OAuth](deploy/OAUTH.md) says what is missing.
 
 ## 5. The first conversation
 
@@ -94,7 +93,7 @@ Answer the agent's permission questions in OpenCode itself; Cirak never approves
 
 So far the agents work in a directory of your computer. Cirak can also give each piece of work its own container, with its own files and a narrow network. Today that needs more
 than this page: a rootless Docker daemon under a separate user, a templates file, and the volume of Cirak's parts made with `cirak workspace apps build`. The steps are in the
-developer notes ([For developers](README.md#for-developers)). The Docker way above will set this up for you.
+developer notes ([For developers](README.md#for-developers)). The Docker way (the README's Install) sets this up for you.
 
 ## 7. Keep it up to date
 

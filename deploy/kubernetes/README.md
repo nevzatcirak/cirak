@@ -1,7 +1,8 @@
 # Cirak on Kubernetes: the first slice
 
-**Status: experimental, not supported, not shipped.** These are the manifests of ADR-038 A16 section 4 (D183): plain Pods with a volume, one Cirak, one cluster. Cirak does
-not yet create workspaces here; the provider that does is the next slice.
+**Status: experimental, not supported, not shipped.** These are the manifests of ADR-038 A16 section 4 (D183): plain Pods with a volume, one Cirak, one cluster. The provider
+that makes workspaces in the cluster is built (`workspace.provider: kubernetes`, off by default) and is tried against a test cluster only: Cirak itself has never run in a
+cluster (the test uses a stand-in image), and OpenCode sessions, the console's workspace pages, publishing and Archive and Delete are not built for it.
 
 - `base/`: the namespace `cirak` (Cirak's Deployment of one replica, its state volume, its ServiceAccount and a ClusterIP Service) and the namespace `cirak-workspaces` (a
   quota, a default deny of all traffic with DNS and OpenCode's port from the Cirak pod allowed, and the Role Cirak needs there). Both namespaces enforce the Pod Security

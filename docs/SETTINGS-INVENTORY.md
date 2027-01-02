@@ -157,7 +157,7 @@ How to read the table:
 | `limits.claude_worker_min_free` | Free disk a worker run needs (4 GiB). | `4294967296` | `CIRAK_CLAUDE_WORKER_MIN_FREE` | restart | no | **free** | Raising only refuses more; lowering is second yes. |
 | `liveness.no_progress_s` | Seconds without progress before a run is called stalled (120). | `120` | `CIRAK_LIVENESS_NO_PROGRESS_S` | restart | no | **free** | Taste; the code keeps bounds. |
 | `liveness.tool_long_s` | Seconds a tool may run before it is called long (600). | `600` | `CIRAK_LIVENESS_TOOL_LONG_S` | restart | no | **free** | Taste. |
-| `liveness.monitor_max_s` | How long the monitor follows a busy run (7200). | `7200` | `CIRAK_LIVENESS_MONITOR_MAX_S` | restart | no | **free** | Taste. |
+| `liveness.monitor_max_s` | How long the monitor follows a run past the 5 minute window (7200); a run that shows no sign of life for `liveness.no_progress_s`, in three looks or more in a row, is given up earlier (one bad look never ends it). | `7200` | `CIRAK_LIVENESS_MONITOR_MAX_S` | restart | no | **free** | Taste. |
 
 ## 2. Settings that are not schema keys
 

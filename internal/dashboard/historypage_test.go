@@ -289,7 +289,7 @@ func TestHistoryRowsAreNewestFirstWhateverTheSourceGives(t *testing.T) {
 }
 
 func TestHistoryParseDayAndTheTimes(t *testing.T) {
-	if d, ok := parseHistoryDay("2026-12-29", histNow); !ok || d.Day() != 29 {
+	if d, ok := parseHistoryDay("2026-12-29", histNow, time.UTC); !ok || d.Day() != 29 {
 		t.Error("today")
 	}
 	for d, want := range map[time.Duration]string{0: "1 min", time.Second: "1 min", 42 * time.Minute: "42 min", time.Hour: "1 h", 65 * time.Minute: "1 h 5 min", 125 * time.Minute: "2 h 5 min"} {
