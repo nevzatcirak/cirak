@@ -400,7 +400,8 @@ jobs:
           # (b) the wrapper's relay carries bytes both ways to a listener inside the container (socat, which the worker image has, as an echo server on the relay's own port 4096)
           $ws exec -d "$name" socat TCP-LISTEN:4096,bind=127.0.0.1,reuseaddr,fork EXEC:/bin/cat || blocked "(b) the listener could not be started in the workspace"
           sleep 2
-          b="$(printf 'hello' | timeout 20 $ws exec -i "$name" /opt/cirak/bin/cirak-ws-run relay 4096 2>&1 || echo FAILED)"
+          # the relay ends when EITHER side ends (relay.go), so the client keeps its end open until the answer is back, as an HTTP client does
+          b="$( (printf 'hello'; sleep 4) | timeout 20 $ws exec -i "$name" /opt/cirak/bin/cirak-ws-run relay 4096 2>&1 || echo FAILED)"
           [ "$b" = hello ] || blocked "(b) the relay did not carry the bytes both ways (it answered: $(printf %s "$b" | head -c 100))"
           # (c) a client that hangs up while the relay runs leaves no relay process behind (timeout ends the client after 5 s; the daemon must end the exec's process)
           (sleep 30 | timeout 5 $ws exec -i "$name" /opt/cirak/bin/cirak-ws-run relay 4096 > /dev/null 2>&1) || true
