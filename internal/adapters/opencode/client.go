@@ -198,6 +198,8 @@ type Status struct {
 	Action  json.RawMessage `json:"action,omitempty"`
 }
 type Permission struct {
+	// ID is the native request id (ASK-STUCK #3217: a stop refuses the run's pending questions by it); empty when the server did not give one.
+	ID        string `json:"id,omitempty"`
 	SessionID string `json:"sessionID"`
 }
 type HTTPError struct{ Status int }

@@ -2771,3 +2771,5 @@ One message waits per session: a second from another principal is `message_waiti
 - **The console's Workspaces page** says "N of M" at the top: the server's workspaces against `max_workspaces`. A card of a workspace that can go (no project, recorded stopped
   and not running by the daemon's word, no session running, last used 5 days ago or more; never used is not marked) says "Can go: ..." and that removing it exports its work first.
   Nothing is removed by itself.
+
+- **ASK-STUCK (task #3217):** `get_execution_status` (and `get_session` when the count is above zero) may carry `pending_permission_note`, a closed sentence (no native text) when a question waits and no `pending_permission` id is offered. `interrupt_execution` now refuses the pending native requests of the run's session (reject only, at most 16, each audited as a `reply_permission` attempt and result line with `policy_rule=stop_rejects_pending`) before it aborts, also on a repeated stop; `send_prompt` refuses a leftover question of a session whose run is known here the same way. See ADR-024 A1.6.
