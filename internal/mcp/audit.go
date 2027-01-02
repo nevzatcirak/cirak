@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"regexp"
@@ -40,6 +41,8 @@ type auditRecord struct {
 	rights string
 	// preamble is true when send_prompt appended the ADR-033 S4 instruction preamble (the explicit, per-project choice is audited).
 	preamble bool
+	// orphan is the native id of the assistant message a send_prompt with settle_orphan gave up (OC-ORPHAN #3212); empty otherwise.
+	orphan string
 }
 
 var auditExecutionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -223,6 +226,12 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		}
 		if r.preamble {
 			attrs = append(attrs, "preamble", true)
+		}
+		if a.SettleOrphan {
+			attrs = append(attrs, "settle_orphan", true) // the caller asked; orphan_message says one was given up
+			if opencode.ValidID(r.orphan, "msg") {
+				attrs = append(attrs, "orphan_message", r.orphan)
+			}
 		}
 	}
 	if by := r.admitted.get(); by != "" {

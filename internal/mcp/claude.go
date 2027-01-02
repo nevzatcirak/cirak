@@ -347,6 +347,9 @@ func (s *Server) mergeClaudePart(ctx context.Context, list []Session) ([]Session
 
 // claudeSessionCall serves get_session, read_session_history and send_prompt for a Claude ID.
 func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args, record *auditRecord) (any, error) {
+	if a.SettleOrphan { // OC-ORPHAN (#3212): an OpenCode notion
+		return nil, execution.Fail("INVALID_INPUT", "settle_orphan is for opencode: sessions only")
+	}
 	sess, e := s.claudeSession(ctx, id)
 	if e != nil {
 		return nil, e
