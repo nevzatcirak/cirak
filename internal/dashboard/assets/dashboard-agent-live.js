@@ -22,10 +22,42 @@
       r.nm = n('text', { x: X, y: up ? Y - 43 : Y + 39, fs: '14.5', fw: '600', fill: TX, po: 'stroke', stroke: BG, sw: '4' }, svg);
       r.nm.textContent = t('st.' + q[0]);
       r.n = n('text', { x: X, y: up ? Y - 28 : Y + 54, fs: '13.5', fill: MU, po: 'stroke', stroke: BG, sw: '4' }, svg);
+      r.st.setAttribute('role', 'button'); r.st.setAttribute('tabindex', '0'); r.st.setAttribute('aria-label', t('st.' + q[0]));
+      r.st.addEventListener('click', pick(r.k)); r.st.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(q[0])(); } });
       S.push(r);
     });
     mid = n('g', {}, svg);
   }
+  // a station filters the list of steps under the map (dashboard-agent-steps.js): the same station again shows them all
+  function pick(k) { return function () { want = want === k ? '' : k; if (LI) { shown(); } }; }
+  // the steps list of the page (V6-2): a station filters it; the steps the live answer has that the list has not are added on top, or wait behind "N new steps" when the reader has scrolled
+  var LI = g('as-list'), NW = g('as-new'), want = '', held = [], top = '';
+  function shown() { Array.prototype.forEach.call(LI.children, function (li) { li.hidden = !!want && li.getAttribute('data-st') !== want; }); }
+  function more(list) {
+    if (!LI || !list.length) { return; }
+    if ((window.pageYOffset || 0) > 160) {
+      held = list; NW.textContent = list.length === 1 ? NW.getAttribute('data-new1') : NW.getAttribute('data-new').replace('{0}', list.length); NW.hidden = false; return;
+    }
+    held = []; NW.hidden = true;
+    list.slice().reverse().forEach(function (s) {
+      var li = D.el('li'), m = D.el('div'), tm = D.el('time', '', 'label');
+      li.setAttribute('data-st', of(s.kind)); if (s.failed) { li.className = 'bad'; }
+      tm.textContent = D.rel(s.at); m.className = 'as-m'; m.appendChild(D.el('span', L.sw(s, true), 'as-t'));
+      li.appendChild(tm); li.appendChild(m); LI.insertBefore(li, LI.firstChild);
+    });
+    top = list[0].at; shown();
+  }
+  function steps() {
+    if (!LI || !a) { return; }
+    var n = LI.getAttribute('data-newest') || '1970-01-01T00:00:00Z', fresh = [];
+    if (!top) { top = n; }
+    (a.steps || []).forEach(function (s) { if (Date.parse(s.at) > Date.parse(top)) { fresh.push(s); } });
+    more(fresh);
+  }
+  if (LI) {
+    NW.addEventListener('click', function () { more0(); });
+  }
+  function more0() { var h = held; held = []; NW.hidden = true; window.scrollTo(0, 0); more(h); }
   function face() {
     var k = a.face ? 'i' + a.face : 'l' + (a.letter || '?');
     if (k === fk) { return; }
@@ -86,6 +118,7 @@
       face(); paint();
       if (L.still) { frame(0); } else if (!raf && !doc.hidden) { raf = window.requestAnimationFrame(loop); }
     } else { root.hidden = true; }
+    steps();
     if (cur !== busy()) { go(); }
   }
   doc.addEventListener('visibilitychange', function () { if (!doc.hidden && !raf && !L.still && a) { raf = window.requestAnimationFrame(loop); } });
