@@ -872,21 +872,54 @@ func (d *dashSource) SessionTurns(ctx context.Context, harness, id string) ([]da
 	if err != nil {
 		return nil, err
 	}
-	msgs, err := c.History(ctx, id)
+	users, err := userTurns(ctx, c, id)
 	if err != nil {
 		return nil, notListed(err)
 	}
 	turns := []dashboard.Turn{}
-	for _, m := range msgs {
-		if m.Info.Role != "user" {
-			continue
-		}
+	for _, m := range users {
 		turns = append(turns, dashboard.Turn{MessageID: m.Info.ID, Created: time.UnixMilli(m.Info.Time.Created), State: turnState(m.Info.DiffState())})
 	}
-	if len(turns) > maxDashTurns {
-		turns = turns[len(turns)-maxDashTurns:]
-	}
 	return turns, nil
+}
+
+const (
+	turnPage     = 100 // messages in one page of the turn list read
+	turnMaxPages = 100 // pages read at most (10000 messages): a session longer than that lists its newest turns
+)
+
+// userTurns reads the user messages of a session through the history pages, newest first, until maxDashTurns of them are found or the history ends (OC-UNKNOWN #3214, item 4: the one unpaged
+// read of a long session outgrows the response cap, and the session page said "turn list unavailable"). A page that is too large is read again in half the size. The result is chronological.
+func userTurns(ctx context.Context, c *opencode.Client, id string) ([]opencode.Message, error) {
+	var rev []opencode.Message // newest first
+	before, limit := "", turnPage
+	for n := 0; n < turnMaxPages; n++ {
+		page, next, err := c.HistoryPage(ctx, id, limit, before)
+		for tooLargeRead(err) && limit > 1 {
+			limit /= 2
+			page, next, err = c.HistoryPage(ctx, id, limit, before)
+		}
+		if err != nil {
+			return nil, err
+		}
+		for i := len(page) - 1; i >= 0; i-- {
+			if page[i].Info.Role == "user" {
+				rev = append(rev, page[i])
+			}
+		}
+		if len(rev) >= maxDashTurns || next == "" || next == before {
+			break
+		}
+		before = next
+	}
+	if len(rev) > maxDashTurns {
+		rev = rev[:maxDashTurns]
+	}
+	out := make([]opencode.Message, len(rev))
+	for i, m := range rev {
+		out[len(rev)-1-i] = m
+	}
+	return out, nil
 }
 
 // claudeTurns lists the user turns of a Claude session from the history store (the turn_start records), newest last. A
@@ -1215,4 +1248,10 @@ func (d *dashSource) mine(ctx context.Context, qualified string, row access.Row)
 	}
 	person, ok := access.PersonFrom(ctx)
 	return ok && d.srv.seesSessionID(ctx, person, qualified, row)
+}
+
+// tooLargeRead says that a native read failed for its size: the client's own response cap, or the server's 413.
+func tooLargeRead(err error) bool {
+	var h *opencode.HTTPError
+	return errors.Is(err, opencode.ErrResponseTooLarge) || (errors.As(err, &h) && h.Status == 413)
 }

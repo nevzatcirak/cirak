@@ -1175,6 +1175,9 @@
                     "explanation": {
                       "type": "string"
                     },
+                    "last_look_failed": {
+                      "type": "string"
+                    },
                     "last_native_progress_at": {
                       "type": [
                         "null",
@@ -2067,6 +2070,9 @@
                   "type": "boolean"
                 },
                 "explanation": {
+                  "type": "string"
+                },
+                "last_look_failed": {
                   "type": "string"
                 },
                 "last_native_progress_at": {
@@ -3416,6 +3422,9 @@
                   "type": "boolean"
                 },
                 "explanation": {
+                  "type": "string"
+                },
+                "last_look_failed": {
                   "type": "string"
                 },
                 "last_native_progress_at": {
@@ -5917,6 +5926,9 @@
                 "explanation": {
                   "type": "string"
                 },
+                "last_look_failed": {
+                  "type": "string"
+                },
                 "last_native_progress_at": {
                   "type": [
                     "null",
@@ -6549,6 +6561,9 @@
                       "type": "boolean"
                     },
                     "explanation": {
+                      "type": "string"
+                    },
+                    "last_look_failed": {
                       "type": "string"
                     },
                     "last_native_progress_at": {

@@ -103,6 +103,9 @@ type Liveness struct {
 	// and the explanation never suppresses NO_PROGRESS (the running tool itself does not mark it, #2776).
 	Tool        *Tool  `json:"tool,omitempty"`
 	Explanation string `json:"explanation,omitempty"`
+	// LastLookFailed (OC-UNKNOWN #3214) is set when the native status says the run works but the last look could not read the history: one closed word (beyond_window, response_too_large,
+	// timeout, transport, http_status_5xx, ...). The state is left as it was; the next good look clears it.
+	LastLookFailed string `json:"last_look_failed,omitempty"`
 	// Note is the one plain sentence of a running tool (#2776): "working: Bash, 4 min"
 	// before tool_long_s, "a command has been running for 12 min" from it on. It is a
 	// remark, never a stall; it is built from the tool name (closed: sanitized) and a
