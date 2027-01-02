@@ -269,7 +269,7 @@ func TestProjectsStandInTheSameFrame(t *testing.T) {
 func TestHistoryStandsInTheSameFrame(t *testing.T) {
 	b := fit2Get(t, fit2Source(wideModel()), wideProjects(), Options{}, "/history")
 	wantAll(t, "history", b, `<div class="aframe"><nav class="anav" aria-label="Agents">`, `<a href="/projects/login-keycloak/main/kindi">`, `<a href="/projects/shop/owner-mail/popper">`,
-		`</nav><div class="abody">`+"\n"+`<main id="content" tabindex="-1" class="wrap">`)
+		`</nav><div class="abody">`+"\n"+`<main id="content" tabindex="-1" class="wrap v6">`)
 	if strings.Count(b, `aria-current="page"`) != 1 {
 		t.Errorf("history: aria-current = %d, want the menu's only", strings.Count(b, `aria-current="page"`))
 	}

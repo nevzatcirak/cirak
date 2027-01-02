@@ -60,8 +60,12 @@ type histDay struct {
 	Rows  []histRow
 }
 
+// histRow is a row of the page's one list row (v6RowDef): who, where (the project), the job, how it went and how long, and the time it began in the person's own day (V6-4).
 type histRow struct {
-	FaceSrc, Letter, Name, Job, Outcome, Class, Took, Href string
+	FaceSrc, Letter, Name, Where, Job string
+	NoJob, Running                    bool
+	Now, Tone                         string // how it went and how long ("Finished · 10 min"); "act" while it runs, "bad" for a failure
+	When, WhenISO, Loc, Href          string // the hour it began, in the zone of the page (the reader's own, as the page was asked)
 }
 
 type histChip struct {
@@ -343,9 +347,12 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 			idx = len(days) - 1
 			at[k.day] = idx
 		}
-		r := histRow{Name: j.w.name, Href: j.href, Job: capText(j.title, 80)}
+		r := histRow{Name: j.w.name, Where: j.w.project, Href: j.href, Job: capText(j.title, 80)}
+		if r.Where == "" {
+			r.Where = lang.T("v6.nowhere")
+		}
 		if r.Job == "" || strings.HasPrefix(j.w.key, "session:") && r.Job == j.w.name {
-			r.Job = lang.T("history.session")
+			r.Job, r.NoJob = lang.T("history.session"), true
 		}
 		if j.w.face == "" {
 			r.Letter = strings.ToUpper(string([]rune(j.w.name)[:1]))
@@ -353,26 +360,28 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 			r.FaceSrc, r.Letter = agentFace(j.w.face)
 		}
 		stop := j.lastT
+		var out string
 		switch j.state {
 		case "running", "submitting", "waiting_for_permission":
 			stop = now
 			if end.Before(now) {
 				stop = end
 			}
-			r.Outcome, r.Class = lang.T("history.out.running"), "days-on"
+			out, r.Tone, r.Running = lang.T("history.out.running"), "act", true
 			if j.state == "waiting_for_permission" {
-				r.Outcome, r.Class = lang.T("history.out.waits"), "days-wait"
+				out, r.Tone, r.Running = lang.T("history.out.waits"), "", false
 			}
 		case "completed":
-			r.Outcome = lang.T("history.out.done")
+			out = lang.T("history.out.done")
 		case "failed":
-			r.Outcome, r.Class = lang.T("history.out.failed"), "days-bad"
+			out, r.Tone = lang.T("history.out.failed"), "bad"
 		case "interrupted":
-			r.Outcome, r.Class = lang.T("history.out.stopped"), "days-bad"
+			out, r.Tone = lang.T("history.out.stopped"), "bad"
 		default:
-			r.Outcome, r.Class = lang.T("history.out.unknown"), "days-bad"
+			out, r.Tone = lang.T("history.out.unknown"), "bad"
 		}
-		r.Took = histTook(lang, stop.Sub(j.firstT))
+		r.Now = lang.Capital(out) + " · " + histTook(lang, stop.Sub(j.firstT))
+		r.When, r.WhenISO = j.firstT.In(loc).Format("15:04"), j.firstT.UTC().Format(time.RFC3339)
 		days[idx].Rows = append(days[idx].Rows, r)
 		rows++
 	}
@@ -497,7 +506,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + frameOpen + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + frameOpen + `<main id="content" tabindex="-1" class="wrap v6">
 <section aria-labelledby="h-main" class="cards hist">
 <div class="hist-top" data-hist data-tz="{{.TZ}}"><h1 id="h-main">{{t .Lang "menu.history"}}</h1></div>
 {{range .Notes}}<p class="label hist-note">{{.}}</p>
@@ -505,7 +514,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 {{else}}{{if .Chips}}<nav class="days-switch" aria-label="{{t .Lang "history.switch.aria"}}">{{range .Chips}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>
 {{end}}{{if .Days}}{{range .Days}}<section class="days-day"><h2 class="days-h">{{.Label}}</h2>
 <ul class="days-rows">
-{{range .Rows}}<li>{{if .Href}}<a class="days-row" href="{{.Href}}">{{else}}<div class="days-row">{{end}}{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="44" height="44">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="days-text"><span class="days-name">{{.Name}}</span><span class="days-job">{{.Job}}</span></span><span class="days-end"><span class="days-out {{.Class}}">{{.Outcome}}</span><span class="days-took">{{.Took}}</span></span>{{if .Href}}</a>{{else}}</div>{{end}}</li>
+{{range .Rows}}{{template "v6row" .}}
 {{end}}</ul></section>
 {{end}}{{else}}<p>{{t .Lang "history.empty"}}</p>
 {{end}}{{with .Older}}<p class="days-older"><a class="btn" href="{{.}}">{{t $.Lang "history.older"}}</a></p>{{end}}<p class="days-quiet"><a href="/sessions">{{t .Lang "history.everything"}}</a></p>
@@ -514,7 +523,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 </main>` + frameClose + `
 </body>
 </html>
-`))
+` + v6RowDef))
 
 // projectQuery is the "&project=" of a link that keeps the project switch; the name is escaped.
 func projectQuery(p string) string {
