@@ -169,15 +169,17 @@ func TestS4HomeCountsEverythingThatWaitsButListsEight(t *testing.T) {
 		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
 	}
 	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
-	if !strings.Contains(body, "12 things wait for you") || strings.Count(body, `class="wait"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
-		t.Errorf("the count, the list or the note of the rest is wrong: %d listed", strings.Count(body, `class="wait"`))
+	waits := body[strings.Index(body, `id="h-waits"`):]
+	waits = waits[:strings.Index(waits, "</section>")]
+	if !strings.Contains(body, "12 things wait for you") || strings.Count(body, `class="wait"`) != 3 || strings.Count(waits, "<li>") != 9 || strings.Contains(body, "more are not listed") {
+		t.Errorf("the count, the three cards or the nine rows under \"Waits for you\" are wrong: %d cards, %d rows", strings.Count(body, `class="wait"`), strings.Count(waits, "<li>"))
 	}
 }
 
-// RC29-EYES (#2813) item 2: nine things wait: eight are listed and the note says "1 more is not listed."
+// RC29-EYES (#2813) item 2, as V6-1b draws it: three cards and twenty-four rows are listed; the twenty-eighth that waits is not, and the note says "1 more is not listed."
 func TestS4HomeSaysOneMoreInTheSingular(t *testing.T) {
 	var rows []Session
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 28; i++ {
 		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
 	}
 	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})

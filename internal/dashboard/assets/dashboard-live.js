@@ -159,9 +159,28 @@
     more = A.length - show.length + extra;
     return show.sort(function (a, b) { return ps.indexOf(a.project) - ps.indexOf(b.project); });
   }
+  // The rows of "Works" are the server's (first answer, no script needed); the answer adds what the server has not: the step the agent does, in the row's second line, and the strip of its steps under it
+  // (one mark for each step of the answer, the last one bright; none where there are no steps, and the row says what the server said).
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function rows() {
+    var hm = g('hm'), by = {};
+    if (!hm) { return; }
+    A.forEach(function (a) { by[a.href] = a; });
+    Array.prototype.forEach.call(hm.querySelectorAll('.hrun a.row'), function (el) {
+      var a = by[el.getAttribute('href')], w = el.querySelector('.w'), line = el.querySelector('.w small'), st = el.querySelector('.strip'), c = a && a.kind === 'works' && a.steps ? Math.min(a.steps.length, 12) : 0, s;
+      if (!w || !line) { return; }
+      s = a && a.kind === 'works' ? step(a) : '';
+      if (s) { setText(line, cap(s)); }
+      if (!c) { if (st) { w.removeChild(st); } return; }
+      if (!st) { st = doc.createElement('span'); st.className = 'strip'; st.setAttribute('aria-hidden', 'true'); w.appendChild(st); }
+      while (st.children.length > c) { st.removeChild(st.children[st.children.length - 1]); }
+      while (st.children.length < c) { st.appendChild(doc.createElement('i')); }
+    });
+  }
   function render(m) {
     A = (m && m.agents) || []; extra = (m && m.more) || 0; lastOk = Date.now();
     root.hidden = !A.length;
+    rows();
     if (!A.length) { return; }
     var map = wide() || mode === 'map', show = pick(), hm = g('hm');
     if (hm) { hm.setAttribute('data-mode', map ? 'map' : 'list'); }

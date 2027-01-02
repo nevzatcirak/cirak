@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +34,9 @@ func TestV6FixtureWrite(t *testing.T) {
 		}
 	}
 	m := v6Model()
+	for _, n := range []string{"kindi", "nightingale"} { // two more who work, so the list, the strip and the map have something to show
+		m.Rows[0].Workspaces[0].Agents = append(m.Rows[0].Workspaces[0].Agents, ProjectAgentRow{Name: n, Directory: "/work/" + n, Title: "Mend the " + n + " tests", Running: true, RunStarted: v6Clock.Add(-6 * time.Minute), LastRun: v6Clock})
+	}
 	pages := map[string]string{"home": "/", "projects": "/projects", "project": "/projects/web", "agent": "/projects/web/main/shannon", "history": "/history", "settings": "/settings", "broken": "/projects/web/main/nobody"}
 	asset := regexp.MustCompile(`(?:href|src)="(/[^"#?]+\.(?:css|js|svg|woff2|png))"`)
 	fetched := map[string]bool{}
@@ -59,6 +63,12 @@ func TestV6FixtureWrite(t *testing.T) {
 			h.ServeHTTP(w, req)
 			return w.Code, w.Body.Bytes()
 		}
+		if state == "filled" { // the answer of /api/state/live with made-up steps: the Bridge of this fixture has none
+			_, raw := get(liveRoute, "en")
+			write("live-filled.json", v6MadeUpSteps(t, raw))
+		} else {
+			write("live-empty.json", []byte(`{"agents":[]}`))
+		}
 		for _, lang := range []string{"en", "tr"} {
 			for _, f := range []string{"/fonts/schibsted-grotesk-latin.woff2", "/fonts/schibsted-grotesk-latin-ext.woff2"} {
 				if code, data := get(f, "en"); code == 200 {
@@ -81,7 +91,7 @@ func TestV6FixtureWrite(t *testing.T) {
 		}
 	}
 	write("serve.py", []byte(v6FixtureServe))
-	write("README.txt", []byte("Fixture of #3179 (V6-1, the new look, the head and Home; never merged): python3 serve.py 8099, then http://127.0.0.1:8099/p/en-filled (en|tr, filled|empty). Pages: Home /, /projects, /projects/web, an agent /projects/web/main/shannon, /history, /settings and a broken link /projects/web/main/nobody. Light and dark follow the browser; open it at 390, 820 and 1440 px beside docs/design/console-v6/pictures. The live map needs the Bridge's answer (/api/state/live), which the fixture does not give: the map section stays hidden and the list is the page.\n"))
+	write("README.txt", []byte("Fixture of #3179 (V6-1, the new look, the head and Home; never merged): python3 serve.py 8099, then http://127.0.0.1:8099/p/en-filled (en|tr, filled|empty). Pages: Home /, /projects, /projects/web, an agent /projects/web/main/shannon, /history, /settings and a broken link /projects/web/main/nobody. Light and dark follow the browser; open it at 390, 820 and 1440 px beside docs/design/console-v6/pictures. /api/state/live answers with a made-up answer (live-filled.json, steps invented; live-empty.json for the empty variant): the map, the strip of steps in a row and the step in its second line can be seen.\n"))
 	t.Logf("written to %s", dir)
 }
 
@@ -116,8 +126,54 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self.send_page('broken', self.variant(), 404)
         if re.fullmatch(r'/projects/[^/]+/[^/]+/[^/]+', p):
             return self.send_page('agent', self.variant())
+        if p == '/api/state/live':
+            v = self.variant()
+            try: data = open(os.path.join(root, 'live-' + v.split('-')[-1] + '.json'), 'rb').read()
+            except OSError:
+                self.send_error(404); return
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(data); return
         if p.startswith('/api/') or p.startswith('/session'):
             self.send_response(404); self.end_headers(); return
         return super().do_GET()
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1]) if len(sys.argv) > 1 else 8099), H).serve_forever()
 `
+
+// v6MadeUpSteps gives every agent that works a current step and a few steps before it, so that the map, the strip of steps in the row and the words can be seen without a Bridge.
+func v6MadeUpSteps(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var out struct {
+		Agents []map[string]any `json:"agents"`
+		More   int              `json:"more,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	kinds := [][]string{{"read", "think", "test", "read", "command", "write", "read"}, {"test", "read", "write", "think", "read"}, {"command", "net", "read"}}
+	n := 0
+	for _, a := range out.Agents {
+		if a["kind"] != "works" {
+			continue
+		}
+		ks := kinds[n%len(kinds)]
+		n++
+		counts := map[string]int{}
+		var list []map[string]any
+		for i, k := range ks { // the newest first
+			at := v6Clock.Add(-time.Duration(i+1) * 40 * time.Second).Format(time.RFC3339)
+			s := map[string]any{"kind": k, "at": at, "thread": "main"}
+			if k == "read" || k == "write" {
+				s["name"] = []string{"main.go", "schema.sql", "README.md"}[i%3]
+			}
+			list = append(list, s)
+			counts[k]++
+		}
+		a["steps"], a["counts"] = list, counts
+		a["current"] = list[0]
+		a["since"] = v6Clock.Add(-6 * time.Minute).Format(time.RFC3339)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

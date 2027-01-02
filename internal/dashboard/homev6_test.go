@@ -45,6 +45,7 @@ func TestEveryPageAsksTheSameStateForTheSameAgents(t *testing.T) {
 		t.Fatalf("no lists: %s", body)
 	}
 	done, asleep, _ := strings.Cut(rest, `<details class="hsleep">`)
+	cards := body[:strings.Index(body, `class="hm"`)] // the cards and the rows under "Waits for you" stand above the lists
 	for _, a := range ws.Agents {
 		want := v6Want[a.Name]
 		// 1. the function itself
@@ -57,7 +58,7 @@ func TestEveryPageAsksTheSameStateForTheSameAgents(t *testing.T) {
 		}
 		// 3. Home: the list of its state, and once
 		name := displayName(a.Name)
-		in := map[AgentStateKind]*string{StateWaits: &hrun, StateWorks: &hrun, StateFinished: &done, StateSleeps: &asleep}[want]
+		in := map[AgentStateKind]*string{StateWaits: &cards, StateWorks: &hrun, StateFinished: &done, StateSleeps: &asleep}[want]
 		if !strings.Contains(*in, "<b class=\"one\">"+name+"</b>") {
 			t.Errorf("%s is not in the list of %s", name, want)
 		}
@@ -76,8 +77,11 @@ func TestEveryPageAsksTheSameStateForTheSameAgents(t *testing.T) {
 			}
 		}
 	}
-	if strings.Index(hrun, "Turing") > strings.Index(hrun, "Shannon") {
-		t.Error("who waits for you is not first among those who work")
+	if strings.Contains(hrun, "Turing") || !strings.Contains(cards, "Turing") {
+		t.Error("who waits is in the list of who works, or not under \"Waits for you\"")
+	}
+	if !strings.Contains(body, `<h1 id="h-main">1 agent works, one thing waits for you</h1>`) && !strings.Contains(body, "1 agent works") {
+		t.Error("the title's number is not the number of the list of who works")
 	}
 	// the title is the answer
 	if !strings.Contains(body, `<h1 id="h-main">1 agent works</h1>`) && !strings.Contains(body, "1 agent works") {
@@ -139,7 +143,7 @@ func TestSessionsWithoutAProjectAndClaudeSessionsInATerminalHaveARow(t *testing.
 	if !strings.Contains(b, "No answer since 11:00") {
 		t.Error("a session the Bridge cannot read is not \"no answer since\" its last time")
 	}
-	if !strings.Contains(b, "agents work, one thing waits for you") {
+	if !strings.Contains(b, "agents work, two things wait for you") {
 		t.Errorf("the title does not say who works and what waits: %s", regexp.MustCompile(`<h1[^>]*>[^<]*`).FindString(b))
 	}
 	if strings.Contains(b, "Old one") {
@@ -214,15 +218,62 @@ func TestAnAgentThatWaitsOnARequestOrAPermissionWaitsOnEveryPage(t *testing.T) {
 				t.Errorf("%s: the map does not say waits: %s", who, seg)
 			}
 		}
-		if !strings.Contains(home[strings.Index(home, `class="hm"`):strings.Index(home, `<div class="hrest">`)], "<b class=\"one\">"+displayName(who)+"</b>") {
-			t.Errorf("%s does not wait on Home", who)
+		if !strings.Contains(home[:strings.Index(home, `class="hm"`)], displayName(who)) {
+			t.Errorf("%s does not wait on Home (no card, no row under \"Waits for you\")", who)
 		}
 		page := fitGet(h, "/projects/web/main/"+who)
 		if !strings.Contains(page, `<p class="agent-state">Waiting for you`) {
 			t.Errorf("%s: the agent's page does not say it waits", who)
 		}
 	}
+	// B's P3-1 of #3196: the list of the frame (on the page of another agent) says "Waiting for you" for the agent a request of Chat waits on
+	other := fitGet(h, "/projects/web/main/harezmi")
+	if !regexp.MustCompile(`(?s)Lovelace.{0,400}?Waiting for you`).MatchString(other[strings.Index(other, `aria-label`):]) {
+		t.Errorf("the frame's list does not say that lovelace waits")
+	}
 	if c := strings.Count(home, "2 things wait for you"); c == 0 && !strings.Contains(home, "wait") {
 		t.Error("Home's title says nothing of who waits")
+	}
+}
+
+// V6-1b (#3200 item 1): "Works" holds only who works, its number is the title's, and who waits has the card with the agent's own face and name ("Turing asks for a permission"), not "a session";
+// more than three wait: three cards, then rows under "Waits for you".
+func TestWhoWaitsHasACardWithTheAgentsNameAndTheListOfWorksHoldsOnlyWhoWorks(t *testing.T) {
+	pr := projectRow("web")
+	var ags []ProjectAgentRow
+	var rows []Session
+	for i, n := range []string{"turing", "curie", "hopper", "kindi", "popper"} { // five wait through their sessions
+		ags = append(ags, ProjectAgentRow{Name: n, Directory: "/work/" + n, Title: "Job " + n, Session: "ses_" + n, LastRun: v6Clock.Add(-time.Hour)})
+		rows = append(rows, Session{Harness: "opencode", ID: "ses_" + n, Title: "Job " + n, Root: "/srv/" + n, State: "waiting_for_permission", LastActivity: v6Clock.Add(-time.Duration(i) * time.Minute)})
+	}
+	ags = append(ags, ProjectAgentRow{Name: "shannon", Directory: "/work/shannon", Title: "Send a notice", Running: true, RunStarted: v6Clock.Add(-14 * time.Minute), LastRun: v6Clock},
+		ProjectAgentRow{Name: "lovelace", Directory: "/work/lovelace", Title: "Add the widget", Waiting: true, LastRun: v6Clock.Add(-time.Hour)})
+	pr.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: ags}}
+	m := ProjectPagesModel{Rows: []ProjectPageRow{pr}}
+	body := v6Home(t, &fakeSource{rows: rows}, m)
+	head := body[:strings.Index(body, `class="hm"`)]
+	works := body[strings.Index(body, `id="h-works"`):]
+	works = works[:strings.Index(works, "</section>")]
+	if n := strings.Count(head, `class="wait"`); n != 3 {
+		t.Errorf("%d cards, want three", n)
+	}
+	if strings.Contains(head, "A session asks") || strings.Count(head, " asks for a permission") < 3 {
+		t.Errorf("a card does not name its agent: %.900s", head)
+	}
+	wt := head[strings.Index(head, `id="h-waits"`):]
+	if n := strings.Count(wt, "<li>"); n != 3 { // two needs beyond the cards, and lovelace, who waits with no card
+		t.Errorf("%d rows under Waits for you, want three: %s", n, wt)
+	}
+	if !strings.Contains(wt, "Lovelace") {
+		t.Error("an agent that waits and no card speaks of has no row")
+	}
+	if strings.Count(works, "<li>") != 1 || !strings.Contains(works, "Shannon") || strings.Contains(works, "Lovelace") || strings.Contains(works, "Turing") {
+		t.Errorf("Works holds who does not work: %s", works)
+	}
+	if !strings.Contains(body, `<span>1</span>`) || !strings.Contains(body, "1 agent works, six things wait for you") {
+		t.Errorf("the title and the number of Works: %s %.200s", regexp.MustCompile(`<h1[^>]*>[^<]*`).FindString(body), works)
+	}
+	if strings.Contains(works, "Working for") {
+		t.Error("the row of who works says how long in its second line: the time stands at the right")
 	}
 }
