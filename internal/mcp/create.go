@@ -98,6 +98,11 @@ func createNativeBound() time.Duration { return time.Duration(createBound.Load()
 // (ADR-022 3.1: no lifecycle configuration, no lifecycle tools), so a deployed Bridge keeps its
 // tool set; nothing wires it from CIRAK_LIFECYCLE_CONFIG yet.
 type CreateConfig struct {
+	// ocHeld is, per idempotency key (its hash), the agent whose workspace an OpenCode create made and then stopped because it failed before the native create (FIX-3248): the same key takes that
+	// workspace again. In memory: a restart forgets it (the next try makes a new one and the stopped one stays for the person to remove).
+	ocMu   sync.Mutex
+	ocHeld map[string]string
+
 	cfg  *lifecycle.Config
 	auth *lifecycle.Authorizer
 	reg  *createRegistry
@@ -179,8 +184,11 @@ type ProjectAgentWorkspaces interface {
 // agent's name, the workspace's id and the view (Dir is the agent's directory in the container, /work/<agent>[/<subdir>]). OpenCodeClient is the client of that workspace's OpenCode server (the
 // provider's endpoint: a Unix socket and a credential), ready to answer. A source without it serves no OpenCode agent: the refusal stays workspace_opencode_not_wired.
 type OpenCodeAgentWorkspaces interface {
-	ProjectOpenCodeAgent(ctx context.Context, root, subdir string) (agent, workspaceID string, v WorkspaceView, err error)
+	// resume is "" for a new agent; the name of an agent whose create failed half way takes the SAME workspace again (started if it was stopped): a retry never makes another (FIX-3248).
+	ProjectOpenCodeAgent(ctx context.Context, root, subdir, resume string) (agent, workspaceID string, v WorkspaceView, err error)
 	OpenCodeClient(ctx context.Context, workspaceID string) (*opencode.Client, error)
+	// StopOpenCodeAgent stops the workspace of an agent whose create failed before the native create: a failed try leaves nothing running.
+	StopOpenCodeAgent(ctx context.Context, workspaceID string) error
 }
 
 // ProjectNamedWorkspaces is the workspace source of a project with several named workspaces (SPLIT-1, ADR-022 A2 slice 2): ProjectAgentWorkDir in the workspace of the name `name`,
@@ -396,6 +404,8 @@ type CreateOutput struct {
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	// Note is one plain sentence about what this answer does not do yet (OC-C2 part 1: prompts to this session come with the next part); absent when there is nothing to say.
+	Note string `json:"note,omitempty"`
 	// Title is the title the session or its agent KEPT: "" until something keeps one (no record of an agent holds a title yet, HOME-WORDS #2884). TitleNote says what became of a title that was given
 	// (RUN-ANSWERS, #3019); absent when none was.
 	Title     string `json:"title"`

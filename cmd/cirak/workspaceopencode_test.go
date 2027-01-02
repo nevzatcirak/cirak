@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestAnOpenCodeAgentGetsANewWorkspaceOfItsOwnNamedLikeItsAgent(t *testing.T)
 	}
 	r.e.setProjectMaxWorkspaces(func(string) int { return 4 })
 	cw := createWorkspaces{e: r.e}
-	agent, id, v, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "pkg")
+	agent, id, v, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "pkg", "")
 	if err != nil || agent == "" || !v.Created || v.Name != agent || v.Agent != agent || v.Dir != "/work/"+agent+"/pkg" {
 		t.Fatalf("%q %s %+v %v", agent, id, v, err)
 	}
@@ -36,7 +37,7 @@ func TestAnOpenCodeAgentGetsANewWorkspaceOfItsOwnNamedLikeItsAgent(t *testing.T)
 		t.Fatalf("the workspace's record: %+v", w)
 	}
 	// a second agent is another name in another workspace: never the same container
-	agent2, id2, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "")
+	agent2, id2, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "", "")
 	if err != nil || agent2 == agent || id2 == id {
 		t.Fatalf("second: %q %s %v (first %q %s)", agent2, id2, err, agent, id)
 	}
@@ -47,11 +48,11 @@ func TestTheOpenCodeAgentIsRefusedWhereTheRoomOrTheEndpointIsMissing(t *testing.
 	ctx := context.Background()
 	cw := createWorkspaces{e: r.e}
 	var we *mcp.WorkspaceError
-	if _, _, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, ""); !errors.As(err, &we) || we.Reason != "workspace_opencode_not_wired" {
+	if _, _, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "", ""); !errors.As(err, &we) || we.Reason != "workspace_opencode_not_wired" {
 		t.Fatalf("no endpoint source: %v", err)
 	}
 	r.e.openCode = func(context.Context, workspace.ID) (workspace.Endpoint, error) { return workspace.Endpoint{}, nil }
-	if _, _, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, ""); err == nil { // no main yet: a further name is refused with the words of any further name
+	if _, _, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "", ""); err == nil { // no main yet: a further name is refused with the words of any further name
 		t.Fatal("a named workspace next to no main was made")
 	}
 	if n := len(r.ws.byID); n != 0 {
@@ -65,12 +66,12 @@ func TestTheNamePickedIsNeverALiveWorkspaceOfTheProjectOrMain(t *testing.T) {
 		return workspace.Workspace{Root: r, Status: st, Binding: workspace.Binding{Project: "api", Workspace: name}}
 	}
 	list := []workspace.Workspace{mk("", workspace.StatusRunning, root), mk("turing", workspace.StatusRunning, root), mk("hopper", workspace.StatusDeleted, root), mk("other", workspace.StatusRunning, "/srv/clones/x")}
-	got := pickOpenCodeAgentName(list, root, nil)
+	got := pickOpenCodeAgentName(list, root, nil, nil)
 	if got == "" || got == "main" || got == "turing" {
 		t.Fatalf("picked %q", got)
 	}
 	for i := 0; i < 50; i++ { // a deleted name and another project's name are free again; a live one never
-		if n := pickOpenCodeAgentName(list, root, nil); n == "turing" || n == "main" {
+		if n := pickOpenCodeAgentName(list, root, nil, nil); n == "turing" || n == "main" {
 			t.Fatalf("picked %q", n)
 		}
 	}
@@ -127,5 +128,78 @@ func TestTheClientOfAWorkspacesOpenCodeReadsTheCredentialAndWaitsForTheServer(t 
 	var we *mcp.WorkspaceError
 	if !errors.As(err, &we) || we.Reason != "workspace_unavailable" {
 		t.Errorf("no server: %v", err)
+	}
+}
+
+// FIX-3248 (#3260) on the real ensurer: a workspace made for an agent is stopped when the create fails, and the same agent's name takes THAT workspace again (started, not created, not another)
+func TestAStoppedOpenCodeWorkspaceIsTakenAgainAndNoOtherIsMade(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	r.e.openCode = func(context.Context, workspace.ID) (workspace.Endpoint, error) { return workspace.Endpoint{}, nil }
+	r.e.stop = r.ws.Stop
+	if _, _, _, err := r.e.workDirNamed(ctx, seedProject, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.e.setProjectMaxWorkspaces(func(string) int { return 4 })
+	cw := createWorkspaces{e: r.e}
+	agent, id, v, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "", "")
+	if err != nil || !v.Created {
+		t.Fatalf("%q %s %+v %v", agent, id, v, err)
+	}
+	if err := cw.StopOpenCodeAgent(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	running := func() int {
+		n := 0
+		for _, w := range r.ws.byID {
+			if w.Binding.Workspace == agent && w.Status == workspace.StatusRunning {
+				n++
+			}
+		}
+		return n
+	}
+	if running() != 0 {
+		t.Fatal("the workspace of a failed create still runs")
+	}
+	before := len(r.ws.byID)
+	a2, id2, v2, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "", agent)
+	if err != nil || a2 != agent || id2 != id || v2.Created || running() != 1 || len(r.ws.byID) != before {
+		t.Fatalf("resume: %q %s %+v %v running %d workspaces %d (was %d)", a2, id2, v2, err, running(), len(r.ws.byID), before)
+	}
+	// a name that is no workspace of the project is never taken, and one that does not have the agent's shape is refused
+	for _, bad := range []string{"nobody", "main", "../x", "A B"} {
+		if _, _, _, err := cw.ProjectOpenCodeAgent(ctx, seedProject, "", bad); err == nil {
+			t.Errorf("%q was resumed", bad)
+		}
+	}
+	if len(r.ws.byID) != before {
+		t.Errorf("a refused resume made a workspace: %d", len(r.ws.byID))
+	}
+}
+
+// P3-2 (L3): two creates at once never take one name, even when both read the same list before either has made its workspace
+func TestTwoOpenCodeCreatesAtOnceNeverTakeOneName(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	r.e.openCode = func(context.Context, workspace.ID) (workspace.Endpoint, error) { return workspace.Endpoint{}, nil }
+	if _, _, _, err := r.e.workDirNamed(ctx, seedProject, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.e.setProjectMaxWorkspaces(func(string) int { return 6 })
+	r.ws.barrier = newListBarrier() // both callers hold the same (stale) list before either creates
+	cw := createWorkspaces{e: r.e}
+	var wg sync.WaitGroup
+	names := make([]string, 2)
+	errs := make([]error, 2)
+	for i := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			names[i], _, _, errs[i] = cw.ProjectOpenCodeAgent(ctx, seedProject, "", "")
+		}()
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || names[0] == names[1] || names[0] == "" {
+		t.Fatalf("names %q, errors %v", names, errs)
 	}
 }

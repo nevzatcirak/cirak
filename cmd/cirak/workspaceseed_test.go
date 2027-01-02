@@ -50,6 +50,7 @@ func (o *orderWS) Start(ctx context.Context, id workspace.ID) error {
 }
 
 type seedRig struct {
+	smu    sync.Mutex // the fake seeder's own state: a test that creates two agents at once reads `done` outside the root's lock, as the real seeded() reads the disk
 	ws     *orderWS
 	e      *workspaceEnsurer
 	done   map[string]bool
@@ -73,6 +74,8 @@ func newSeedRig(t *testing.T) *seedRig {
 	e.setSeeder(&workspaceSeeder{
 		seed: func(_ context.Context, q seed.Request) error {
 			ws.rec("seed")
+			r.smu.Lock()
+			defer r.smu.Unlock()
 			r.reqs = append(r.reqs, q)
 			if r.failBy != nil {
 				return r.failBy
@@ -81,7 +84,7 @@ func newSeedRig(t *testing.T) *seedRig {
 			return nil
 		},
 		neverStarted: func(context.Context, workspace.ID) (bool, error) { return r.never, nil },
-		seeded:       func(dir string) (bool, error) { return r.done[dir], nil },
+		seeded:       func(dir string) (bool, error) { r.smu.Lock(); defer r.smu.Unlock(); return r.done[dir], nil },
 	})
 	return r
 }

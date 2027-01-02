@@ -317,6 +317,9 @@
             "model_note": {
               "type": "string"
             },
+            "note": {
+              "type": "string"
+            },
             "profile": {
               "type": "string"
             },

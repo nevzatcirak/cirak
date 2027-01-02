@@ -48,10 +48,14 @@ type workspaceEnsurer struct {
 	// openCode is the provider's endpoint of a running workspace's OpenCode (OC-C2); nil: the Bridge makes no OpenCode agent in a workspace. ocMu makes the choice of an agent's name and the making of its
 	// workspace one step at a time: two creates must not pick the same free name (one OpenCode agent for each container, D266 (c)).
 	openCode func(ctx context.Context, id workspace.ID) (workspace.Endpoint, error)
-	ocMu     sync.Mutex
-	bridge   string
-	state    string
-	roots    map[string]string // templated lifecycle root path -> template name
+	// stop stops a workspace (the provider's Stop): an OpenCode create that fails before its native create leaves nothing running. ocReserved are the names chosen by creates that have not finished;
+	// ocMu guards only the choosing and reserving of a name, not the build of the workspace.
+	stop       func(ctx context.Context, id workspace.ID) error
+	ocReserved map[string]bool
+	ocMu       sync.Mutex
+	bridge     string
+	state      string
+	roots      map[string]string // templated lifecycle root path -> template name
 	// timeout bounds the provider calls of one ensure, whatever the caller's context is (a Docker call that hangs must not hold a root's lock for ever).
 	timeout time.Duration
 	// seedTimeout bounds the seed step alone: a copy of a large project takes longer than timeout (R1821-A P3-2), and what follows the seed gets a fresh timeout.
@@ -1109,37 +1113,77 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 // ProjectOpenCodeAgent makes a NEW workspace of the project for a NEW OpenCode agent (mcp.OpenCodeAgentWorkspaces, OC-C2, D266 (c)): its name is a craft of the list, free among the project's
 // workspaces, and it is the workspace's name AND its first agent's name (the seed makes that agent). A project with no live main, or at its number of workspaces, is refused as for any further name
 // (the words say where the number is set). A workspace that already existed under the chosen name is never taken: one OpenCode agent for each container.
-func (c createWorkspaces) ProjectOpenCodeAgent(ctx context.Context, root, subdir string) (string, string, mcp.WorkspaceView, error) {
+func (c createWorkspaces) ProjectOpenCodeAgent(ctx context.Context, root, subdir, resume string) (string, string, mcp.WorkspaceView, error) {
 	e := c.e
 	if e.openCode == nil {
 		return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_opencode_not_wired", Err: errEnsureRefused}
 	}
-	e.ocMu.Lock()
-	defer e.ocMu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, e.timeout)
 	list, err := e.p.List(cctx)
 	cancel()
 	if err != nil {
 		return "", "", mcp.WorkspaceView{}, c.refusal(err)
 	}
-	name := pickOpenCodeAgentName(list, root, mcp.AgentWords(ctx))
+	if resume != "" { // the workspace a failed create of this key made and stopped (FIX-3248): the same one, started again, never another
+		live := false
+		for _, w := range list {
+			if w.Root == root && w.Status != workspace.StatusDeleted && w.Binding.Workspace == resume && resume != workspace.MainWorkspace && seed.ValidAgent(resume) {
+				live = true
+			}
+		}
+		if !live {
+			return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_agent_layout", Err: errEnsureRefused}
+		}
+		_, id, v, err := c.ProjectNamedWorkDir(ctx, root, resume, resume, subdir)
+		if err != nil {
+			return "", "", mcp.WorkspaceView{}, err
+		}
+		if v.Created || v.Agent != resume || v.Name != resume {
+			return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_agent_layout", Err: errEnsureRefused}
+		}
+		return resume, id, v, nil
+	}
+	// the name is chosen and RESERVED under the lock, and only then is the workspace built (it takes minutes: a seed): another create in the meantime takes another name (FIX-3248 P3-3)
+	e.ocMu.Lock()
+	name := pickOpenCodeAgentName(list, root, mcp.AgentWords(ctx), e.ocReserved)
+	if name != "" {
+		if e.ocReserved == nil {
+			e.ocReserved = map[string]bool{}
+		}
+		e.ocReserved[name] = true
+	}
+	e.ocMu.Unlock()
 	if name == "" {
 		return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_names_full", Err: errEnsureRefused}
 	}
+	release := func() { e.ocMu.Lock(); delete(e.ocReserved, name); e.ocMu.Unlock() } // only a name that was NOT made is given back: a made one stays reserved (another create may hold a list from before it existed)
 	_, id, v, err := c.ProjectNamedWorkDir(ctx, root, name, name, subdir)
 	if err != nil {
+		release()
 		return "", "", mcp.WorkspaceView{}, err
 	}
 	if !v.Created || v.Agent != name || v.Name != name {
 		// not a workspace made for this agent now (it existed, or the seed made another agent): never shared with it
+		release()
 		return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_agent_layout", Err: errEnsureRefused}
 	}
 	return name, id, v, nil
 }
 
+// StopOpenCodeAgent stops the workspace of an agent whose create failed before the native create (mcp.OpenCodeAgentWorkspaces): nothing of a failed try keeps running.
+func (c createWorkspaces) StopOpenCodeAgent(ctx context.Context, wsID string) error {
+	if c.e.stop == nil {
+		return &mcp.WorkspaceError{Reason: "workspace_opencode_not_wired", Err: errEnsureRefused}
+	}
+	return c.e.stop(ctx, workspace.ID(wsID))
+}
+
 // pickOpenCodeAgentName is a craft of the list by the plain words of the title, not the name of any live workspace of the project (its root), `main` included; "" when the list is used up.
-func pickOpenCodeAgentName(list []workspace.Workspace, root string, words []string) string {
+func pickOpenCodeAgentName(list []workspace.Workspace, root string, words []string, reserved map[string]bool) string {
 	taken := map[string]bool{"main": true}
+	for n := range reserved { // a name another create has reserved and not yet made
+		taken[n] = true
+	}
 	for _, w := range list {
 		if w.Root == root && w.Status != workspace.StatusDeleted {
 			taken[w.Binding.Name()] = true

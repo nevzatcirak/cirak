@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"log"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -44,57 +46,78 @@ func (c *CreateConfig) runOpenCodeAgent(ctx context.Context, s *Server, root *li
 	if a.Resources != nil {
 		ctx = WithResources(ctx, *a.Resources)
 	}
-	agent, wsID, view, err := ow.ProjectOpenCodeAgent(ctx, root.Path, a.Subdirectory)
+	held := c.heldAgent(keyHash) // FIX-3248: this key failed half way before: its workspace is taken again, never a second one
+	agent, wsID, view, err := ow.ProjectOpenCodeAgent(ctx, root.Path, a.Subdirectory, held)
 	if err != nil {
+		c.holdAgent(keyHash, "") // a workspace that cannot be taken again ends the hold: the next try is fresh
 		return refuse(s.workspaceRefusal(ctx, err))
+	}
+	// every failure below, before the native create, stops the workspace (it holds no session) and binds it to the key: nothing keeps running, and the same key takes it again
+	fail := func(err error) (any, error) {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if serr := ow.StopOpenCodeAgent(sctx, wsID); serr != nil {
+			log.Printf("create_session: the workspace of a failed OpenCode agent could not be stopped")
+		}
+		c.holdAgent(keyHash, agent)
+		return refuse(err)
 	}
 	client, err := ow.OpenCodeClient(ctx, wsID)
 	if err != nil {
-		return refuse(s.workspaceRefusal(ctx, err))
+		return fail(s.workspaceRefusal(ctx, err))
 	}
 	select {
 	case c.sem <- struct{}{}:
 		defer func() { <-c.sem }()
 	case <-ctx.Done():
-		return refuse(&execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "another create_session is in progress; retry", Retryable: true})
+		return fail(&execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "another create_session is in progress; retry", Retryable: true})
 	}
 	if ev.hour = c.reg.postsInWindow(c.now()); ev.hour >= c.cfg.CreatePerHour { // under the slot: the cap holds under concurrency
-		return refuse(sessionLimit("create_per_hour reached; retry after the window"))
+		return fail(sessionLimit("create_per_hour reached; retry after the window"))
 	}
 	meta := map[string]string{"hb_origin": "bridge", "hb_key": keyHash[:16]}
 	pctx, cancel := context.WithTimeout(ctx, createNativeBound())
 	defer cancel()
-	c.reg.notePost(c.now())
+	posted := c.now()
+	c.reg.notePost(posted)
 	ev.posted = true
 	ev.hour++
 	sess, perr := client.CreateSession(pctx, view.Dir, a.Title, meta)
 	if createAfterPostHook != nil {
 		createAfterPostHook()
 	}
+	where := "the workspace " + agent + " (" + wsID + ") keeps running: "
 	if perr != nil {
 		if opencode.IsDefiniteRefusal(perr) {
-			return refuse(execution.Fail("UPSTREAM_FAILURE", "the OpenCode of the agent's workspace refused the create"))
+			ev.posted = false // nothing exists: the hourly unit is not spent
+			c.reg.unnotePost(posted)
+			return fail(execution.Fail("UPSTREAM_FAILURE", "the OpenCode of the agent's workspace refused the create"))
 		}
 		ev.counted = false
-		e := unknownOutcome("the create in the agent's workspace did not complete or its answer was lost; the session may exist: find it through the catalog (hb_key "+meta["hb_key"]+"); it is not retried", false)
+		e := unknownOutcome(where+"the create in it did not complete or its answer was lost; the session may exist: find it through the catalog (hb_key "+meta["hb_key"]+"); it is not retried", false)
+		c.holdAgent(keyHash, "")
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
 	if !opencode.ValidID(sess.ID, "ses") {
 		ev.counted = false
-		e := unknownOutcome("the answer of the agent's OpenCode carried no valid session ID; the session may exist: find it through the catalog (hb_key "+meta["hb_key"]+")", false)
+		e := unknownOutcome(where+"the answer of its OpenCode carried no valid session ID; the session may exist: find it through the catalog (hb_key "+meta["hb_key"]+")", false)
+		c.holdAgent(keyHash, "")
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
 	ev.sessionID = "opencode:" + sess.ID
 	if sess.Directory != view.Dir {
 		ev.counted = false
-		e := unknownOutcome("the created session's directory differs from the agent's directory in its workspace; the session is not used: find it through the catalog (hb_key "+meta["hb_key"]+")", false)
+		e := unknownOutcome(where+"the created session's directory differs from the agent's directory in it; the session is not used: find it through the catalog (hb_key "+meta["hb_key"]+")", false)
+		c.holdAgent(keyHash, "")
 		c.reg.finish(keyHash, rec, nil, e)
 		return nil, e
 	}
 	ev.counted = false
+	c.holdAgent(keyHash, "")
 	out := &CreateOutput{SessionID: ev.sessionID, Directory: a.Subdirectory, Title: sess.Title, ShortJob: a.ShortJob, Created: true}
+	out.Note = "the session exists in its own workspace; prompts, results and questions through this Bridge come with the next part of the work (ADR-038 A19 part 4)"
 	out.Workspace = workspaceInfoOf(wsID, view)
 	if a.Agent == "" && agent != "" {
 		out.Workspace.NameNote = nameNote(agent) // D169: what the Bridge chose, and that Chat may choose
@@ -106,4 +129,31 @@ func (c *CreateConfig) runOpenCodeAgent(ctx context.Context, s *Server, root *li
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
+}
+
+// heldAgent is the agent whose workspace the key took before (FIX-3248), "" when none.
+func (c *CreateConfig) heldAgent(keyHash string) string {
+	c.ocMu.Lock()
+	defer c.ocMu.Unlock()
+	return c.ocHeld[keyHash]
+}
+
+// holdAgent binds the key to the agent (name != "") or ends the binding.
+func (c *CreateConfig) holdAgent(keyHash, name string) {
+	c.ocMu.Lock()
+	defer c.ocMu.Unlock()
+	if name == "" {
+		delete(c.ocHeld, keyHash)
+		return
+	}
+	if c.ocHeld == nil {
+		c.ocHeld = map[string]string{}
+	}
+	if len(c.ocHeld) >= 256 { // a bound: a stopped workspace of an old key is the person's to remove
+		for k := range c.ocHeld {
+			delete(c.ocHeld, k)
+			break
+		}
+	}
+	c.ocHeld[keyHash] = name
 }
