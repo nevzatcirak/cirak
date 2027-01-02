@@ -540,7 +540,7 @@ func (d *dash) listHandler(base, active string) http.Handler {
 			p.RefreshHref, p.ToggleHref, p.ToggleText = sessionsHrefArchived(flt, true), here, "Hide archived"
 		}
 		if _, none := d.src.(NullSource); none {
-			p.State = &stateBlock{Class: "state", Heading: "No data source", Text: "No data source is connected."}
+			p.State = &stateBlock{Class: "state", Heading: langFrom(ctx).T("health.nosource.h"), Text: langFrom(ctx).T("health.nosource")}
 			d.render(ctx, w, http.StatusOK, p)
 			return
 		}

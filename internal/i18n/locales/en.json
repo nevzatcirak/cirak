@@ -943,7 +943,7 @@
  "live.list.now": "Now",
  "live.list.all": "All agents",
  "live.map.aria": "Live map of your agents",
- "live.map.work": "working",
+ "live.map.work": "working in projects",
  "live.map.more": "{0} more not drawn",
  "live.map.more.line": "{0} more agents are not drawn on the map; choose List to see them all.",
  "live.old": "Showing what was true {0}; the last refresh failed",
@@ -1040,5 +1040,14 @@
  "live.past.git": "worked with GitHub",
  "live.past.helper": "started a helper",
  "live.past.message": "got a message",
- "v6.h.waits": "Waits for you"
+ "v6.h.waits": "Waits for you",
+ "v6.works.1": "One agent works",
+ "v6.works.2": "Two agents work",
+ "v6.works.3": "Three agents work",
+ "v6.works.4": "Four agents work",
+ "v6.works.5": "Five agents work",
+ "v6.works.6": "Six agents work",
+ "v6.works.7": "Seven agents work",
+ "v6.works.8": "Eight agents work",
+ "v6.works.9": "Nine agents work"
 }

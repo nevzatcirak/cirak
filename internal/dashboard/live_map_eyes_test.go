@@ -151,9 +151,9 @@ func TestTheMapKeepsTheGeometryAndTheTextSizesOfThePrototype(t *testing.T) {
 	}
 }
 
-// the words of the middle: the count and one word; the rest is the line above the map
-func TestTheMiddleOfTheMapSaysOnlyWorkingInBothLanguages(t *testing.T) {
-	for l, want := range map[i18n.Lang]string{i18n.EN: "working", i18n.TR: "çalışıyor"} {
+// the words of the middle: the count and what it counts (V6-1c: the title counts every session, the ring the agents of projects); the rest is the line above the map
+func TestTheMiddleOfTheMapSaysWhatItCountsInBothLanguages(t *testing.T) {
+	for l, want := range map[i18n.Lang]string{i18n.EN: "working in projects", i18n.TR: "projelerde çalışıyor"} {
 		if got := liveWordsOf(l)["map.work"]; got != want {
 			t.Errorf("%s: %q, want %q", l, got, want)
 		}
