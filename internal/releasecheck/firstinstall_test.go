@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,9 @@ func newFI(t *testing.T) *fi {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if n == ".env.example" { // TRIAL-FIX-5: the port the console is published on is looked at on this machine before anything is changed: the tests use a port nobody listens on, not the file's 443
+			b = []byte(strings.Replace(string(b), "CIRAK_CONSOLE_PORT=443\n", "CIRAK_CONSOLE_PORT="+strconv.Itoa(freeLoopbackPort(t))+"\n", 1))
+		}
 		if err := os.WriteFile(filepath.Join(f.dir, n), b, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -55,6 +59,7 @@ func newFI(t *testing.T) *fi {
 	// (answered from a state file). The world's answers are files named state.* in the bin directory.
 	fake("sudo", `[ "$1" = test ] || echo "sudo $*" >> "`+f.log+`"
 [ -f "`+f.bin+`/state.fail" ] && case "$*" in *"$(cat "`+f.bin+`/state.fail")"*) echo "(failed on purpose)" >&2; exit 1;; esac # TRIAL-FIX-1: a test names a command that fails (a part of its argv)
+[ "$1" = -u ] && echo "sudo-cwd $(pwd)" >> "`+f.log+`" # TRIAL-FIX-4: where a command for the daemon's user starts
 case "$1" in
 test) if [ "$2" = -e ]; then grep -qx "$3" "`+f.bin+`/state.exists" 2>/dev/null && exit 0; exit 1; fi; [ "$2" = -S ] && [ -f "`+f.bin+`/state.daemon" ] && exit 0; exit 1;;
 install)
@@ -64,6 +69,14 @@ install)
   case "$last" in `+f.dir+`/*|`+filepath.Dir(f.data)+`/*) exec /usr/bin/install $out;; esac;;
 cat|cp) case "$*" in *`+f.dir+`/*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # the 0600 file of the Bridge's user, in the test's own directory
 mv|rm) case "$*" in *`+f.dir+`*|*`+filepath.Dir(f.data)+`*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # FIX-3046: the parts are built beside their name and moved; both only in the test's own directories
+find) [ -f "`+f.bin+`/state.wsdirs" ] && cat "`+f.bin+`/state.wsdirs"; exit 0;; # TRIAL-FIX-10: the workspace folders a test says are in the state tree
+-u) img=""; for a in "$@"; do img="$a"; done # TRIAL-FIX-7: what the daemon's user asks its daemon (the rest of a sudo -u is not run)
+  case "$*" in
+  *" info --format "*) cat "`+f.bin+`/state.cpuquota" 2>/dev/null || echo true;;
+  *" image inspect --format "*) cat "`+f.bin+`/state.imageuser" 2>/dev/null || echo 10001;;
+  *" image inspect "*) grep -qxF "$img" "`+f.bin+`/state.have" 2>/dev/null || exit 1;;
+  *" pull "*) [ -f "`+f.bin+`/state.pullfails" ] && { echo "(pull failed on purpose)" >&2; exit 1; }; echo "$img" >> "`+f.bin+`/state.have";;
+  esac;;
 *) [ -x "`+f.bin+`/$1" ] && exec "$@";; # the fakes of the world's commands (useradd, systemctl, ...) change the fake world as the real ones would
 esac
 exit 0
@@ -114,12 +127,18 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   case " $* " in
   *" workspace apps build "*) out=""; prev=""; tag=""; for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/out) out="${a%:/out}";; esac; [ "$prev" = --from-release ] && tag="$a"; prev="$a"; done
     [ -f "`+f.bin+`/state.buildfails" ] && { echo "refusing unsigned parts" >&2; exit 1; }
-    mkdir -p "$out/apps/bin"; echo "run $tag" > "$out/apps/bin/cirak-ws-run"; echo "agent $tag" > "$out/apps/bin/cirak-ws-agent"; chmod 755 "$out/apps/bin/"*
+    mkdir -p "$out/apps/bin"; echo "run $tag" > "$out/apps/bin/cirak-ws-run"; echo "agent $tag" > "$out/apps/bin/cirak-ws-agent"
+    case " $* " in *" --claude /in/claude "*) cp "$(for a in "$@"; do case "$a" in *:/in/claude:ro) echo "${a%:/in/claude:ro}";; esac; done)" "$out/apps/bin/claude";; esac
+    chmod 755 "$out/apps/bin/"*
     echo "made $out/apps for amd64"; echo "apps.volume pin:"; echo "sha256:$(sum "$out/apps")";;
   *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;
   esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*|*" run "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
-	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_TOOLROOT=" + os.TempDir(), "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
+	if err := os.WriteFile(filepath.Join(f.bin, "uidmap"), []byte(fakeUIDMap), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_TMPFILESDIRS=" + filepath.Join(f.dir, "tmpfiles.d"), "CIRAK_FIRST_INSTALL_SOCKDIR=" + filepath.Join(f.dir, "sockdir"), "CIRAK_FIRST_INSTALL_UIDMAP_FILE=" + filepath.Join(f.bin, "uidmap"), "CIRAK_FIRST_INSTALL_DELEGATEDIR=" + filepath.Join(f.dir, "delegate.d"), "CIRAK_FIRST_INSTALL_ENVFILE=" + filepath.Join(f.bin, "environment"), // the host's own /etc/environment is not the test's business (a CI runner has XDG lines in it)
+		"CIRAK_FIRST_INSTALL_TOOLROOT=" + os.TempDir(), "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
 	return f
 }
 
@@ -148,7 +167,7 @@ func (f *fi) run(stdin string, args ...string) (int, string) {
 
 func (f *fi) calls() string { b, _ := os.ReadFile(f.log); return string(b) }
 
-const goodArgs = "--image ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --workspace-image ghcr.io/example/ws@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 --orgs nevzatcirak --name owner"
+const goodArgs = "--image ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --workspace-image ghcr.io/example/ws@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 --egress-proxy-image ghcr.io/example/proxy@sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd --orgs nevzatcirak --name owner"
 
 func args(extra ...string) []string { return append(strings.Fields(goodArgs), extra...) }
 
@@ -713,6 +732,9 @@ func TestAnExistingDaemonJSONAndAnExistingTreeAreInThePlanAndTheFileIsKeptAsACop
 
 // DOCKER-8-2 (3/5, D240): the first install brings Cirak's parts (the wrapper and the agent, never Claude Code) so that a workspace it makes can be removed, exported and published from. The PINNED Bridge image
 // builds them for its own release, in a directory outside the state tree, and the template carries their pin.
+// fakeUIDMap is what the kernel prints for a rootless daemon of uid 1005 (the fake user's): the daemon's own user and a range of subordinate ids (D256)
+const fakeUIDMap = "         0       1005          1\n         1     100000      65536\n"
+
 func (f *fi) apps() string { return f.data + "-parts/apps" }
 
 func TestThePartsAreBuiltByThePinnedImageWithoutClaudeAndTheTemplateCarriesTheirPin(t *testing.T) {
@@ -1192,4 +1214,15 @@ func TestInsecureRegistryIsInThePlanAndInTheDaemonsFileOnlyWhenTheScriptMakesThe
 			t.Errorf("--insecure-registry %q accepted or something ran (%d)", strings.ReplaceAll(bad, "\n", "\\n"), code)
 		}
 	}
+}
+
+// freeLoopbackPort is a port of 127.0.0.1 that nobody listens on now.
+func freeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
 }

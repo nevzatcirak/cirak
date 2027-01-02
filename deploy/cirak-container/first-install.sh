@@ -3,13 +3,16 @@
 #
 # The way with workspaces as ONE script, for a Debian or Ubuntu host with Docker Engine 26 or later and `docker compose`. It prepares what the README's three commands leave to you when you want
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
-# Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING (only with --add-docker-apt-source: Docker's apt key, as data, see below) and runs no downloaded text: you have the compose files and this script from the
+# Cirak's parts for the agents (the wrapper and the agent; Claude Code only as YOUR OWN copy, see --claude-binary), and then it starts the two compose files. This script downloads NOTHING (only with --add-docker-apt-source: Docker's apt key, as data, see below) and runs no downloaded text: you have the compose files and this script from the
 # repository already, and you can read it first. The one thing that is fetched is the parts: the PINNED Bridge image you name runs `cirak workspace apps build --without-claude` for ITS OWN release (the tag
 # its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature). An image
 # that is built from source says no release: `--parts-release v...` names the release whose parts are fetched then (a person's trial; the parts of another release than the image's are the person's word).
 #
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
+#   (and --egress-proxy-image NAME@sha256:...: the egress proxy's image, which every workspace needs: the repository's deploy/cirak-egress-proxy, built and pushed by you)
 #   bash first-install.sh undo
+#   --claude-binary FILE --claude-version X.Y.Z   (your OWN copy of Claude Code and the version it says: `FILE --version`. Cirak never brings Claude Code and never holds a Claude login or token. The copy goes into the parts
+#                              as bin/claude, the template asks for it, and the Bridge's Claude Code adapter is switched on in single_user mode with that command and pin; without the two the adapter stays off)
 #   --add-docker-apt-source    (only when apt has no package docker-ce-rootless-extras: adds Docker's official apt source, the key and one file, as docs.docker.com describes; `undo` removes them)
 #   bash first-install.sh upgrade --image NEWNAME@sha256:...      (a new Bridge image: its parts are built for ITS release, the template, .env and the configuration follow, the stack is started again)
 #
@@ -27,9 +30,11 @@ DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
 INSECURE="" # --insecure-registry HOST:PORT: a registry of the person's own that the rootless daemon may reach over plain http (a trial's, on the runner)
+CONSOLEPORT="" # --console-port
+CLAUDEBIN="" CLAUDEVER="" # --claude-binary / --claude-version: the person's own Claude Code (TRIAL-FIX-6, #3122); both or none
 PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
-IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
+IMAGE="" WSIMAGE="" EGRESS="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 ADDSRC=0 # --add-docker-apt-source (TRIAL-FIX-2, #3073)
 # FIX-3074 (P3-6): the apt directory, the directory of the distribution's own rootless tools, the directories the tools are trusted from, the owner they must have, the codename and the os-release file are
 # the hooks of a TEST: they are read only when CIRAK_FIRST_INSTALL_TEST=1 (a person never sets it), so a stray variable cannot point a sudo write somewhere else.
@@ -38,6 +43,7 @@ CONTRIB=/usr/share/docker.io/contrib
 TOOLDIRS="/usr/bin /usr/local/bin /usr/sbin /usr/local/sbin"
 TOOLOWNER=0
 OSRELEASE=/etc/os-release
+ENVFILE=/etc/environment
 FORCED_CODENAME=""
 TOOLROOT="" # the directory above which the directories of a tool are not looked at (a test's temporary directory); empty: every directory up to / is looked at
 OSID=""
@@ -51,6 +57,7 @@ if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then
 	TOOLDIRS="${CIRAK_FIRST_INSTALL_TOOLDIRS:-$TOOLDIRS}"
 	TOOLOWNER="${CIRAK_FIRST_INSTALL_TOOLOWNER:-$TOOLOWNER}"
 	OSRELEASE="${CIRAK_FIRST_INSTALL_OSRELEASE:-$OSRELEASE}"
+	ENVFILE="${CIRAK_FIRST_INSTALL_ENVFILE:-$ENVFILE}"
 	FORCED_CODENAME="${CIRAK_FIRST_INSTALL_CODENAME:-}"
 fi
 
@@ -64,10 +71,14 @@ while [ $# -gt 0 ]; do
 	--data) DATA="$2"; shift ;;
 	--apps) APPS="$2"; shift ;;
 	--parts-release) PARTSREL="$2"; shift ;;
+	--console-port) CONSOLEPORT="$2"; shift ;; # TRIAL-FIX-10 (#3171): the host's loopback port of the console (443 by default); a server whose proxy holds 443 gives another
+	--claude-binary) CLAUDEBIN="$2"; shift ;;
+	--claude-version) CLAUDEVER="$2"; shift ;;
 	--insecure-registry) INSECURE="$2"; shift ;;
 	--add-docker-apt-source) ADDSRC=1 ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
+	--egress-proxy-image) EGRESS="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
 	--name) NAME="$2"; shift ;;
 	--daemon-user) DUSER="$2"; shift ;;
@@ -92,6 +103,9 @@ finish() { # finish <exit status>
 }
 say() { printf '%s\n' "$*"; }
 RECORD="$DIR/.first-install-made"
+# TRIAL-FIX-4 (#3106): the daemon's user starts from NOTHING of the caller's: a sudo that keeps the environment would hand on XDG_CONFIG_HOME, HOME or DOCKER_CONFIG and the daemon's files would go to the caller's
+# home (seen: `mkdir: cannot create directory '/home/runner'`). So it is `env -i` with the user's own values, from `/`.
+as_user() { (cd / && sudo -u "$DUSER" env -i "HOME=$DHOME" "USER=$DUSER" "LOGNAME=$DUSER" "SHELL=/bin/bash" "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"); }
 
 # FIX-DOCKER6 (R-DOCKER6-D P2-1): EVERY value is checked as a whole, with bash's own regular expression (`[[ =~ ]]`: `^` and `$` are the ends of the whole value, and no class holds a newline), before it is
 # used anywhere; no value is ever pasted into a program text (.env is made by awk from the environment). A path is absolute, clean and made of letters, digits and `._-/`.
@@ -105,6 +119,17 @@ clean_path --data "$DATA"
 [ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
 clean_path --apps "$APPS"
 [ -z "$INSECURE" ] || valid '^[a-z0-9][a-z0-9.-]{0,60}:[0-9]{2,5}$' "$INSECURE" || die "--insecure-registry must be HOST:PORT (a name or an address, and a port)"
+# TRIAL-FIX-6 (#3122): the person's own Claude Code: both values or none, and a plain file and version, before anything is done
+[ -z "$CLAUDEBIN" ] && [ -z "$CLAUDEVER" ] || { [ -n "$CLAUDEBIN" ] && [ -n "$CLAUDEVER" ] || die "--claude-binary and --claude-version go together (your own copy of Claude Code and the version it says)"; }
+if [ -n "$CLAUDEBIN" ]; then
+	[ "$CMD" != upgrade ] || die "upgrade takes no --claude-binary: the new parts are built with the copy that is in the old ones (bin/claude)"
+	clean_path --claude-binary "$CLAUDEBIN"
+	valid '^[0-9]+\.[0-9]+\.[0-9]+$' "$CLAUDEVER" || die "--claude-version must be one version such as 2.1.4 (the first word of what your copy says for --version)"
+	[ -f "$CLAUDEBIN" ] && [ ! -L "$CLAUDEBIN" ] && [ -r "$CLAUDEBIN" ] || die "--claude-binary $CLAUDEBIN must be a plain readable file (not a link)"
+	# FIX-3109: the build of the parts refuses a file that is not an ELF program (`apps: the Claude binary: not an ELF program`); that is said here, before anything is changed, not after the plan and a download
+	[ "$(od -An -tx1 -N4 "$CLAUDEBIN" | tr -d ' \n')" = 7f454c46 ] || die "--claude-binary $CLAUDEBIN is not an ELF program: give the claude file itself (a script or a wrapper is refused by the build of the parts)"
+fi
+[ -z "$CONSOLEPORT" ] || { valid '^[1-9][0-9]{0,4}$' "$CONSOLEPORT" && [ "$CONSOLEPORT" -le 65535 ]; } || die "--console-port must be a port number, 1 to 65535"
 [ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
 valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
@@ -136,6 +161,23 @@ APTKEY="$APTDIR/keyrings/docker.asc"
 APTSRC="$APTDIR/sources.list.d/docker.sources"
 SOCKDIR=/run/cirak-ws-sock
 TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
+# TRIAL-FIX-9 (#3159): the filter's own uid (the user of its container, the Containerfile's 65533): it walks the state tree to look at what it must judge, and gets the search entry of the daemon's user, nothing more
+FILTERUID=65533
+TMPFILES_DIRS="/etc/tmpfiles.d /usr/lib/tmpfiles.d /run/tmpfiles.d"
+SOCKDIR_OWNER_HOOK="" # TEST only: the owner name a test says the directory has
+if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then
+	SOCKDIR="${CIRAK_FIRST_INSTALL_SOCKDIR:-$SOCKDIR}"
+	TMPFILES_DIRS="${CIRAK_FIRST_INSTALL_TMPFILESDIRS:-$TMPFILES_DIRS}"
+	SOCKDIR_OWNER_HOOK="${CIRAK_FIRST_INSTALL_SOCKDIR_OWNER:-}"
+fi
+# TRIAL-FIX-7 (#3143): a rootless daemon can limit a container's CPU, memory and processes only where the cgroup controllers are delegated to the users' service managers; without it the daemon REFUSES a container
+# made with a CPU limit ("NanoCPUs can not be set ..."), and every workspace has one. Docker's rootless guide asks for this drop-in; it is host-wide (every user's manager), which the plan says.
+DELEGATE_DIR=/etc/systemd/system/user@.service.d
+DELEGATE=$DELEGATE_DIR/cirak-first-install-delegate.conf
+if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then DELEGATE_DIR="${CIRAK_FIRST_INSTALL_DELEGATEDIR:-$DELEGATE_DIR}"; DELEGATE=$DELEGATE_DIR/cirak-first-install-delegate.conf; fi # a test's own directory
+DELEGATE_TEXT='[Service]
+Delegate=cpu cpuset io memory pids
+'
 PROFILE=/etc/apparmor.d/usr.bin.rootlesskit
 
 [ "$(id -u)" != 0 ] || die "do not run this as root: it uses sudo for the steps that need it, and the files it writes for you stay yours"
@@ -188,10 +230,54 @@ image_tag() { # image_tag: the release tag the image says it is (TAG), or the sc
 	read -r _ TAG _ < "$tmp/version.out" || true
 	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Name the release (--parts-release v...) or build them yourself (cirak workspace apps build --without-claude --out DIR ...) and run this again"
 }
+# TRIAL-FIX-7 (#3143): Cirak never pulls an image (by design), and nothing else brought the workspace image and the egress proxy's into the rootless daemon: the provider then said "the worker image is
+# missing". So this script does it, as the daemon's own user, for exactly the two images it was given (each by its digest), and then asks the daemon for the user of each with the rule the Bridge
+# has (a numeric non-root user: `^[1-9][0-9]*(:[1-9][0-9]*)?$`), so that a person is told here, in a plain sentence, what the Bridge would refuse later with one word. What is in the daemon already is not pulled again.
+# D256 (TRIAL-FIX-8): Cirak in a container cannot read the rootless daemon's /proc/<pid>/uid_map (another PID namespace, a filter in between), so the person's statement of it goes into the configuration,
+# and this script reads it where it can: on the host, from the running daemon's own process (the dockerd of $DUSER's daemon: the same namespace every container of it is made in). Every line is three
+# decimal numbers (at most 340 lines, as the kernel allows) and one of them maps id 0 to the daemon's uid, or the script stops: the Bridge judges the same with its own rules and proves the map on the
+# first workspace that starts. The map is put in .env as CIRAK_UID_MAP, its lines joined by `;`.
+# uid_num: a plain decimal number as the kernel prints it (no sign, no leading zero) that fits 32 bits: what ParseUIDMap of the Bridge takes (TRIAL-FIX-10, P3-5 of #3152)
+uid_num() { valid '^(0|[1-9][0-9]{0,9})$' "$1" && [ "$1" -le 4294967295 ]; }
+read_uid_map() {
+	local src="${CIRAK_FIRST_INSTALL_UIDMAP_FILE:-}" pid="" a b c extra n=0 zero=0 out=""
+	if [ "${CIRAK_FIRST_INSTALL_TEST:-}" != 1 ]; then src=""; fi
+	if [ -z "$src" ]; then
+		pid="$(pgrep -u "$DUID" -x dockerd | head -n 1 || true)"
+		valid '^[0-9]+$' "$pid" || die "the daemon's own process (dockerd of $DUSER) was not found: its user map (/proc/PID/uid_map) is what Cirak in a container cannot read, and it is the person's statement in the configuration. Is the daemon running (systemctl --user status docker, as $DUSER)?"
+		src="/proc/$pid/uid_map"
+	fi
+	[ -r "$src" ] || die "$src cannot be read: the daemon's user map is what the configuration must state"
+	while read -r a b c extra || [ -n "$a" ]; do
+		[ -n "$a$b$c$extra" ] || continue
+		n=$((n + 1))
+		[ "$n" -le 340 ] && [ -z "$extra" ] && uid_num "$a" && uid_num "$b" && uid_num "$c" || die "$src is not a user map of lines with three decimal numbers"
+		if [ "$a" = 0 ] && [ "$b" = "$DUID" ]; then zero=1; fi
+		out="${out:+$out;}$a $b $c"
+	done < "$src"
+	[ "$n" -ge 1 ] && [ "$zero" = 1 ] || die "the user map in $src does not map id 0 to $DUSER's uid $DUID: it is not the map of $DUSER's daemon"
+	UIDMAP="$out"
+}
+pull_images() { # pull_images <image>...
+	local img u dk="unix://$SOCKDIR/docker.sock"
+	for img in "$@"; do
+		if as_user docker -H "$dk" image inspect "$img" > /dev/null 2>&1; then
+			say "The image $img is in $DUSER's daemon already: it is not pulled again."
+		else
+			as_user docker -H "$dk" pull -q "$img" > /dev/null || die "the pull of $img into $DUSER's daemon failed: is the registry reachable from the daemon (a registry that is plain http needs --insecure-registry HOST:PORT when the daemon is made), and does it ask for a login (this script holds none)? Pull it yourself as $DUSER (sudo -u $DUSER docker -H $dk pull $img) and run this again"
+		fi
+		u="$(as_user docker -H "$dk" image inspect --format '{{.Config.User}}' "$img")"
+		valid '^[1-9][0-9]*(:[1-9][0-9]*)?$' "$u" || die "the image $img is in $DUSER's daemon but would run as '${u:-no user}': Cirak starts only an image whose user is a number that is not 0 (USER 10001 in its Dockerfile). Nothing was started; build it with such a user"
+	done
+}
 build_parts() { # build_parts <dir> <root> <record|norecord>: build for the image's tag into a new <dir> (the directory <root> is made when it is not there)
 	local dest="$1" root="$2" rec="$3" built part
 	image_tag
-	docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
+	if [ -n "$CLAUDEBIN" ]; then # TRIAL-FIX-6: the person's own copy goes into the parts (the build reads it from a read-only mount; the pin covers it)
+		docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" -v "$CLAUDEBIN:/in/claude:ro" "$IMAGE" workspace apps build --out /out/apps --claude /in/claude --from-release "$TAG" > "$tmp/build.out"
+	else
+		docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
+	fi
 	read_pin "$tmp/build.out"
 	[ -n "$PIN" ] || die "the build of the parts printed no pin: nothing was installed"
 	built="$PIN"
@@ -206,6 +292,7 @@ build_parts() { # build_parts <dir> <root> <record|norecord>: build for the imag
 	sudo install -d -o 65532 -g 65532 -m 0755 "$part" "$part/bin"
 	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-run" "$part/bin/cirak-ws-run"
 	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-agent" "$part/bin/cirak-ws-agent"
+	if [ -n "$CLAUDEBIN" ]; then sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/claude" "$part/bin/claude"; fi # owned by the Bridge's user, not group or other writable: what its single_user check demands
 	read_installed_pin "$part"
 	if [ "$PIN" != "$built" ]; then die "the parts in $part are not what was built (the pin there is $PIN, the build said $built): remove $part and run this again"; fi
 	sudo mv -- "$part" "$dest"
@@ -214,17 +301,43 @@ build_parts() { # build_parts <dir> <root> <record|norecord>: build for the imag
 	if [ "$PIN" != "$built" ]; then die "the parts in $dest are not what was built (the pin there is $PIN, the build said $built): remove $dest and run this again"; fi
 }
 
+# TRIAL-FIX-10 (#3171): what the Bridge of this release asks of an installation that an EARLIER release made, given by the upgrade itself (or the Bridge would stop at its start: the state directory's list
+# names the filter's user, and the daemon's user map is stated in the configuration). Every step is idempotent: the state directory's access list (the daemon's and the filter's search entries, the
+# group empty), the filter's search entry on the workspace folders made before (<id> and <id>/claude), and the statement of the daemon's map in the configuration (container-init --set-uid-map) and in .env.
+# UPDATA is the state tree named by .env; UIDMAP is read before anything is changed (read_uid_map). A dry run and a refusal never get here.
+old_data() { # old_data: UPDATA from .env's CIRAK_DATA
+	local line
+	UPDATA=""
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^CIRAK_DATA=(/[A-Za-z0-9._/-]+)$ ]]; then UPDATA="${BASH_REMATCH[1]}"; fi
+	done < "$DIR/.env"
+	[ -n "$UPDATA" ] || die "$DIR/.env names no CIRAK_DATA: this is not the .env of a first install"
+	clean_path CIRAK_DATA "$UPDATA"
+}
+mend_older() {
+	local w
+	STEP="the state tree's access list (the filter's search entry)"
+	sudo setfacl -m "u:$DUID:x,u:$FILTERUID:x,g::---" "$UPDATA"
+	STEP="the filter's search entry on the workspace folders made before"
+	while read -r w; do
+		valid '^ws_[a-z2-7]{26}$' "$w" || continue
+		sudo setfacl -m "u:$FILTERUID:x" "$UPDATA/$w"
+		if sudo test -e "$UPDATA/$w/claude"; then sudo setfacl -m "u:$FILTERUID:x" "$UPDATA/$w/claude"; fi
+	done < <(sudo find "$UPDATA" -mindepth 1 -maxdepth 1 -type d -name 'ws_*' -printf '%f\n')
+	STEP="the daemon's user map in the configuration (container-init --set-uid-map)"
+	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-uid-map "$UIDMAP"
+}
 if [ "$CMD" = undo ]; then
 	[ -f "$RECORD" ] || die "nothing to undo: $RECORD does not exist (this script has made nothing here)"
 	# FIX-DOCKER6 (R-DOCKER6-D P2-2): the record is a file in a directory, so it is trusted for nothing. Every line must be EXACTLY a kind and a path this script writes (its own fixed paths, the
 	# directory and the tree it was told, the user it was told) with no other field; one line that is not refuses the whole record, before the question and before anything is removed.
 	while read -r kind value extra || [ -n "$kind" ]; do
 		case "$kind" in
-		aptkey | aptsource) valid '^[0-9a-f]{64}$' "$extra" || die "refused: $RECORD has a $kind line without the sum of what was written; nothing was changed" ;;
+		aptkey | aptsource | delegate) valid '^[0-9a-f]{64}$' "$extra" || die "refused: $RECORD has a $kind line without the sum of what was written; nothing was changed" ;;
 		*) [ -z "$extra" ] || die "refused: $RECORD has a line with more than a kind and a path; nothing was changed" ;;
 		esac
 		case "$kind $value" in
-		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER" | "aptkey $APTKEY" | "aptsource $APTSRC") ;;
+		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER" | "aptkey $APTKEY" | "aptsource $APTSRC" | "delegate $DELEGATE") ;;
 		*) die "refused: $RECORD names something this script does not write ($kind $value); it is not trusted and nothing was changed" ;;
 		esac
 		kind="" value="" extra=""
@@ -232,6 +345,7 @@ if [ "$CMD" = undo ]; then
 	say "This removes ONLY what this script wrote down that it made:"
 	sed 's/^/  /' "$RECORD"
 	say "Packages are not removed, nor anything that was there before. A tree is removed only if it is empty."
+	say "The images this script pulled into $DUSER's daemon (the workspace image and the egress proxy's) are not removed by it: they go with the user's home when the user is removed below, and stay when $DUSER was there before (remove them yourself: docker image rm as $DUSER)."
 	if grep -q '^user ' "$RECORD"; then
 		say "Removing the user runs userdel -r: it removes the home of the user $DUSER, with every workspace image and volume of its rootless daemon (they are not copied anywhere)."
 	fi
@@ -240,14 +354,15 @@ if [ "$CMD" = undo ]; then
 		case "$kind" in
 		file) rm -f -- "$value" 2>/dev/null || sudo rm -f -- "$value" ;;
 		tmpfiles | apparmor) sudo rm -f -- "$value" ;;
-		aptkey | aptsource) # only a file that is still what this script wrote: a file the person put there since is theirs
+		aptkey | aptsource | delegate) # only a file that is still what this script wrote: a file the person put there since is theirs
 			if [ ! -e "$value" ]; then continue; fi
 			have=""
 			read -r have _ < <(sha256sum -- "$value") || have=""
-			if [ "$have" = "$sum" ]; then sudo rm -f -- "$value"; else say "  left $value: it is not what this script wrote"; fi ;;
+			if [ "$have" = "$sum" ]; then sudo rm -f -- "$value"; else say "  left $value: it is not what this script wrote"; fi
+			if [ "$kind" = delegate ]; then sudo rmdir -- "$DELEGATE_DIR" 2>/dev/null || true; sudo systemctl daemon-reload || true; fi ;;
 		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
 		parts) # only the two programs this script put there and the two directories, if they are then empty
-			sudo rm -f -- "$value/bin/cirak-ws-run" "$value/bin/cirak-ws-agent"
+			sudo rm -f -- "$value/bin/cirak-ws-run" "$value/bin/cirak-ws-agent" "$value/bin/claude"
 			sudo rmdir -- "$value/bin" "$value" 2>/dev/null || say "  left $value: it holds something this script did not put there" ;;
 		user)
 			sudo loginctl disable-linger "$value" || true
@@ -298,7 +413,15 @@ if [ "$CMD" = upgrade ]; then
 		parts_complete "$OLDAPPS" || die "$OLDAPPS is not complete: this script does not change what it did not finish; look at it"
 		say "A stopped upgrade to $IMAGE is finished (the files are changed already):"
 		say "  - set workspace.apps_dir in the configuration to $OLDAPPS (container-init --set-apps-dir, in the config volume)"
+		say "  - give what this release's Bridge asks of an older installation (the filter's search entry on the state tree and the workspace folders, the daemon's user map in the configuration)"
 		say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+		have_user || die "$DUSER is not a user of this host: this is not a host a first install of this script made"
+		DUID="$(id -u "$DUSER")"
+		DGID="$(id -g "$DUSER")"
+		DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+		old_data
+		UIDMAP=""
+		read_uid_map
 		if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 		ask || { say "Nothing was changed."; exit 1; }
 		tmp="$(mktemp -d)"
@@ -306,6 +429,7 @@ if [ "$CMD" = upgrade ]; then
 		cd "$DIR"
 		STEP="workspace.apps_dir in the configuration (container-init --set-apps-dir)"
 		docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir "$OLDAPPS"
+		mend_older
 		STEP="starting the stack (docker compose up -d)"
 		docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 		STEP=""
@@ -326,22 +450,49 @@ if [ "$CMD" = upgrade ]; then
 	trap 'finish $?' EXIT
 	# the tag of the new image is asked first: a version that is no release stops here, before the plan
 	image_tag
+	have_user || die "$DUSER is not a user of this host: this is not a host a first install of this script made"
+	DUID="$(id -u "$DUSER")"
+	DGID="$(id -g "$DUSER")"
+	DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+	old_data
+	STEP="the daemon's user map (its dockerd's /proc/PID/uid_map)"
+	UIDMAP=""
+	read_uid_map # before anything is changed: a daemon that is not there stops the upgrade with the host as it was
+	STEP=""
 	NEWAPPS="$OLDROOT/apps-$TAG"
 	valid '^/[A-Za-z0-9._/-]+$' "$NEWAPPS" || die "the parts directory for $TAG would be $NEWAPPS: not a clean path"
 	if [ "$NEWAPPS" = "$OLDAPPS" ]; then die "the new image is the release the parts already are for ($TAG): $OLDAPPS is that directory; change CIRAK_IMAGE by hand or use the first install"; fi
 	NEED_BUILD=0
 	parts_complete "$NEWAPPS" || NEED_BUILD=1
+	if [ -f "$OLDAPPS/bin/claude" ] && [ ! -L "$OLDAPPS/bin/claude" ]; then CLAUDEBIN="$OLDAPPS/bin/claude"; fi # TRIAL-FIX-6: the person's own copy travels with the parts; the pin in the configuration stays
 	if [ "$NEED_BUILD" = 1 ] && [ -e "$NEWAPPS" ]; then die "$NEWAPPS is there and is not complete (it lacks one of the two programs): this script does not change what it did not finish; remove it and run this again"; fi
 	say "What this script will do (in $DIR) to move to $IMAGE ($TAG):"
-	step "$NEED_BUILD" "build Cirak's parts for $TAG into $NEWAPPS (the pinned new image runs \`cirak workspace apps build --without-claude\`: it verifies the release signature first; Claude Code is NOT in them)" "the parts directory $NEWAPPS"
+	step "$NEED_BUILD" "build Cirak's parts for $TAG into $NEWAPPS (the pinned new image runs \`cirak workspace apps build\`: it verifies the release signature first; $(if [ -n "$CLAUDEBIN" ]; then echo "your own copy of Claude Code, $CLAUDEBIN, goes into them unchanged"; else echo "Claude Code is NOT in them"; fi))" "the parts directory $NEWAPPS"
 	say "  - put the pin of those parts into $DIR/workspaces.json (a copy of the file as it is: workspaces.json.before-upgrade)"
 	say "  - set CIRAK_IMAGE and CIRAK_APPS in $DIR/.env (a copy: .env.before-upgrade)"
 	say "  - set workspace.apps_dir in the configuration to $NEWAPPS (container-init --set-apps-dir, in the config volume)"
 	say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+	say "  - give what this release's Bridge asks of an older installation: the filter's search entry on $UPDATA (setfacl: the daemon's entry and the filter's, the group empty) and on the workspace folders made before, and the daemon's user map stated in the configuration (container-init --set-uid-map) and in .env. Each is the same line again if it is already there"
+	say "  - look, as $DUSER, whether the images the workspaces are made from (the template's and the egress proxy's, as $DIR/workspaces.json and .env name them) are in its daemon, and pull the ones that are not"
 	say "Nothing is removed: the old parts $OLDAPPS stay, and so do the workspaces (a workspace of the old release is brought forward by the Bridge, ADR-038 A15)."
 	if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 	ask || { say "Nothing was changed."; exit 1; }
 	IMAGE_NEW="$IMAGE"
+	# TRIAL-FIX-7 (#3143): the images the workspaces are made from (workspaces.json, .env) are looked at in the daemon again and pulled when they are not there (a pruned daemon): the new Bridge image is not one of them
+	STEP="the images of the workspaces in $DUSER's daemon"
+	UPIMGS=()
+	tpl_img="$(sudo cat "$DIR/workspaces.json")"
+	while [[ $tpl_img =~ \"image\"[[:space:]]*:[[:space:]]*\"([^\"]+)\"(.*)$ ]]; do
+		one="${BASH_REMATCH[1]}" tpl_img="${BASH_REMATCH[2]}" # valid() is a [[ =~ ]] too and would replace BASH_REMATCH
+		if valid "$image_re" "$one"; then UPIMGS+=("$one"); fi
+	done
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^CIRAK_EGRESS_PROXY_IMAGE=(.+)$ ]]; then
+			one="${BASH_REMATCH[1]}"
+			if valid "$image_re" "$one"; then UPIMGS+=("$one"); fi
+		fi
+	done < "$DIR/.env"
+	if [ "${#UPIMGS[@]}" -gt 0 ]; then pull_images "${UPIMGS[@]}"; fi
 	STEP="the parts of $TAG in $NEWAPPS"
 	if [ "$NEED_BUILD" = 1 ]; then
 		build_parts "$NEWAPPS" "$OLDROOT" norecord
@@ -358,13 +509,17 @@ if [ "$CMD" = upgrade ]; then
 	printf '%s\n' "${tpl_all//$OLDPIN/$NEWPIN}" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	STEP="CIRAK_IMAGE and CIRAK_APPS in $DIR/.env"
-	FI_CIRAK_IMAGE="$IMAGE_NEW" FI_CIRAK_APPS="$NEWAPPS" awk '
-		BEGIN { n = split("CIRAK_IMAGE CIRAK_APPS", set, " ") }
+	# an .env of an earlier release has no line for the daemon map: it is added (TRIAL-FIX-10)
+	FI_CIRAK_IMAGE="$IMAGE_NEW" FI_CIRAK_APPS="$NEWAPPS" FI_CIRAK_UID_MAP="$UIDMAP" awk '
+		BEGIN { n = split("CIRAK_IMAGE CIRAK_APPS CIRAK_UID_MAP", set, " "); seen = 0 }
 		{
 			out = $0
-			for (i = 1; i <= n; i++) if (index($0, set[i] "=") == 1) out = set[i] "=" ENVIRON["FI_" set[i]]
+			for (i = 1; i <= n; i++) {
+				if (index($0, set[i] "=") == 1 || (set[i] == "CIRAK_UID_MAP" && index($0, "# CIRAK_UID_MAP=") == 1)) { out = set[i] "=" ENVIRON["FI_" set[i]]; if (set[i] == "CIRAK_UID_MAP") seen = 1 }
+			}
 			print out
-		}' "$DIR/.env" > "$tmp/env"
+		}
+		END { if (!seen) print "CIRAK_UID_MAP=" ENVIRON["FI_CIRAK_UID_MAP"] }' "$DIR/.env" > "$tmp/env"
 	printf 'image %s\napps %s\n' "$IMAGE_NEW" "$NEWAPPS" > "$tmp/mark"
 	cp "$tmp/mark" "$MARK.part"
 	mv -f "$MARK.part" "$MARK" # the marker first: from here on a stop leaves .env on the new image and a second run finishes
@@ -372,6 +527,7 @@ if [ "$CMD" = upgrade ]; then
 	cd "$DIR"
 	STEP="workspace.apps_dir in the configuration (container-init --set-apps-dir)"
 	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir "$NEWAPPS"
+	mend_older
 	STEP="starting the stack (docker compose up -d)"
 	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 	STEP=""
@@ -382,8 +538,10 @@ if [ "$CMD" = upgrade ]; then
 fi
 
 # ---- the values and the checks, before anything is changed
-[ -n "$IMAGE" ] && [ -n "$WSIMAGE" ] && [ -n "$ORGS" ] && [ -n "$NAME" ] || die "give --image, --workspace-image, --orgs and --name (see the top of this script)"
+[ -n "$IMAGE" ] && [ -n "$WSIMAGE" ] && [ -n "$ORGS" ] && [ -n "$NAME" ] || die "give --image, --workspace-image, --egress-proxy-image, --orgs and --name (see the top of this script)"
+[ -n "$EGRESS" ] || die "give --egress-proxy-image NAME@sha256:<64 hex>: every workspace reaches its model's API only through an egress proxy (it allows api.anthropic.com and platform.claude.com and nothing else), and Cirak does not start a workspace without one. The image is the repository's own deploy/cirak-egress-proxy: build it once (docker build -f deploy/cirak-egress-proxy/Containerfile --build-arg GO_IMAGE=<golang image>@sha256:<64 hex> -t cirak-egress-proxy .), push it to a registry and name it by the digest the push prints (docs/runbooks/ADR-038-W7-live-check.md, section 2.1b)"
 valid "$image_re" "$IMAGE" || die "--image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
+valid "$image_re" "$EGRESS" || die "--egress-proxy-image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
 valid "$image_re" "$WSIMAGE" || die "--workspace-image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
 valid '^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$' "$ORGS" || die "--orgs must be lower-case GitHub names, comma separated"
 valid '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$' "$NAME" || die "--name must be letters, digits and hyphens (at most 39)"
@@ -401,7 +559,7 @@ dv="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 docker compose version >/dev/null 2>&1 || die "docker compose is needed"
 
 # ---- what is already there
-NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0 NEED_APPS=0
+NEED_DELEGATE=0 NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0 NEED_APPS=0
 # TRIAL-FIX-1 (#3042): the question is the STATUS of each package, `install ok installed`. dpkg-query answers 0 for a package it only knows (`unknown ok not-installed`, `deinstall ok config-files`),
 # so its exit code says nothing; only the first line of its answer for one package is read (a package of two architectures answers with two).
 pkg_installed() { # pkg_installed <package>: EVERY line of the answer (a package of two architectures answers twice) is an installed state; a package held back by the person is installed
@@ -524,6 +682,34 @@ check_extras_version() { # check_extras_version <before|after>: docker-ce is the
 	echo "first-install: docker-ce $DOCKER_VER is installed on this host, and apt has no docker-ce-rootless-extras in that version (the newest it has is ${cand:-not known}): the rootless extras must be the version of the Docker that is there, and this script does not replace that Docker. Bring Docker up to date by hand (read what apt would do first: sudo apt-get install --dry-run docker-ce docker-ce-cli containerd.io), then run this again. $where" >&2
 	exit 1
 }
+# TRIAL-FIX-5 (#3113): the console is published on 127.0.0.1:$CIRAK_CONSOLE_PORT (443 by default) and its gate takes a Host with NO port: https://localhost is the address that works. The port is read from the
+# .env there is, else from .env.example (the script's own copy of it); a port that something listens on already stops the script before it changes anything, and another port than 443 is said in the plan.
+CPORT=443
+for cf in "$DIR/.env" "$DIR/.env.example"; do
+	if [ -r "$cf" ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			if [[ $line =~ ^CIRAK_CONSOLE_PORT=([0-9]{1,5})[[:space:]]*$ ]]; then CPORT="${BASH_REMATCH[1]}"; fi
+		done < "$cf"
+		break
+	fi
+done
+[ -z "$CONSOLEPORT" ] || CPORT="$CONSOLEPORT" # the flag wins over .env and .env.example
+valid '^[0-9]{1,5}$' "$CPORT" && [ "$CPORT" -ge 1 ] && [ "$CPORT" -le 65535 ] || die "CIRAK_CONSOLE_PORT must be a port number"
+if [ "$CPORT" = 443 ]; then CONSOLE_URL="https://localhost"; else CONSOLE_URL="https://localhost:$CPORT (refused by the console's gate, which takes a Host with no port, unless a proxy of yours in front sends Host: localhost)"; fi
+if [ ! -e "$DIR/.env" ]; then # no .env yet: nothing of this script's runs on that port, a listener there is somebody else's
+	if (exec 3<>"/dev/tcp/127.0.0.1/$CPORT") 2>/dev/null; then
+		stop_nochange "something listens on 127.0.0.1:$CPORT already (a proxy of yours?), which is where the console is published (CIRAK_CONSOLE_PORT): its gate takes a Host with no port, so the address that works is https://localhost on 443. Free the port, or publish the console on another one behind a proxy of yours that sends Host: localhost (set CIRAK_CONSOLE_PORT in $DIR/.env before this runs), then run this again."
+	fi
+fi
+# TRIAL-FIX-4 (#3106): /etc/environment is read by PAM for EVERY user, the daemon's too. GitHub's runner image puts its own XDG_RUNTIME_DIR and XDG_CONFIG_HOME there, so the daemon's user would look for its
+# files in another user's home. The script does not edit that file: it says which lines, before it changes anything.
+if [ -r "$ENVFILE" ]; then
+	xdglines=""
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?(XDG_(RUNTIME_DIR|CONFIG_HOME|DATA_HOME|STATE_HOME|CACHE_HOME))= ]]; then xdglines="$xdglines ${BASH_REMATCH[2]}"; fi
+	done < "$ENVFILE"
+	[ -z "$xdglines" ] || stop_nochange "$ENVFILE sets$xdglines for EVERY user (GitHub's runner image does; PAM reads that file for $DUSER too), so the rootless daemon's user would look for its files in another user's home. Remove those lines from $ENVFILE (sudo sed -i -E '/^(export )?XDG_(RUNTIME_DIR|CONFIG_HOME|DATA_HOME|STATE_HOME|CACHE_HOME)=/d' $ENVFILE), log in again or start a new session, and run this again."
+fi
 NEED_SRC=0
 if [ "$NEED_PKG" = 1 ]; then
 	NOCAND=""
@@ -595,10 +781,35 @@ ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
 	;;
 esac
 loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED_LINGER=1
+# D259 (TRIAL-FIX-9): the directory of the daemon's socket is ONE set's at a time. This script writes nothing, and stops with a plain sentence, when $SOCKDIR is there and is not its own: another
+# owner, a live daemon socket in it that this script did not make, or another tmpfiles file that names it (`systemd-tmpfiles --create` below would hand the folder to the new user under a running daemon).
+check_sockdir() {
+	local d f owner
+	for d in $TMPFILES_DIRS; do
+		for f in "$d"/*.conf; do
+			[ -e "$f" ] && [ "$f" != "$TMPFILES" ] || continue
+			if grep -qE -- "[[:space:]]$SOCKDIR([[:space:]]|\$)" "$f" 2>/dev/null; then
+				die "$f names $SOCKDIR too: another set of Cirak (or a runbook's setup) keeps that directory, and this script would take it over at the next boot. Nothing was changed. Use one set at a time: stop and remove the other first, then run this again"
+			fi
+		done
+	done
+	sudo test -e "$SOCKDIR" || return 0
+	owner="$SOCKDIR_OWNER_HOOK"
+	[ -n "$owner" ] || owner="$(sudo stat -c %U "$SOCKDIR" 2>/dev/null || true)"
+	if [ "$owner" != "$DUSER" ]; then
+		die "$SOCKDIR is there and belongs to ${owner:-somebody this script cannot name}, not to $DUSER: something else uses it (another Cirak's rootless daemon, probably). Nothing was changed: two sets must not share it. Stop and remove the other one first, then run this again"
+	fi
+	if sudo test -S "$SOCKDIR/docker.sock" && ! { [ -f "$RECORD" ] && grep -q '^tmpfiles ' "$RECORD"; }; then
+		die "$SOCKDIR/docker.sock is a live daemon socket that this script did not make (its record names no tmpfiles file of it): a daemon of $DUSER listens there already. Nothing was changed; if it is yours to keep, it is not a first install: look at it first"
+	fi
+}
+check_sockdir
 [ -e "$TMPFILES" ] || NEED_TMPFILES=1
+[ -e "$DELEGATE" ] || NEED_DELEGATE=1
 sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
 [ -d "$DATA" ] || NEED_TREE=1
 parts_complete "$APPS" || NEED_APPS=1
+if [ "$NEED_APPS" = 0 ] && [ -n "$CLAUDEVER" ] && { [ ! -f "$APPS/bin/claude" ] || [ -L "$APPS/bin/claude" ]; }; then die "$APPS is there and has no bin/claude: this script does not change parts it did not make; give another --apps directory (or none) and run this again"; fi
 if [ "$NEED_APPS" = 1 ] && [ -e "$APPS" ]; then die "$APPS is there and is not complete (it lacks one of the two programs): this script does not change what it did not finish; remove it and run this again"; fi
 [ -e "$DIR/workspaces.json" ] || NEED_TPL=1
 [ -e "$DIR/.env" ] || NEED_ENV=1
@@ -629,6 +840,7 @@ if [ "$NEED_PROFILE" = 1 ]; then
 	say "    installs ONE narrow AppArmor profile for /usr/bin/rootlesskit ($PROFILE), the way Docker's rootless guide does, and loads it. Narrow by path, but in effect it lets whatever runs under rootlesskit"
 	say "    (rootlesskit runs any program it is given, for any local user who may execute it) create user namespaces, which is what the setting stops for everybody else"
 fi
+step "$NEED_DELEGATE" "delegate the cgroup controllers cpu, cpuset, io, memory and pids to the users' service managers (the file $DELEGATE, then systemctl daemon-reload). It is HOST-WIDE: it is for every user's manager, not only $DUSER's. Without it the rootless daemon refuses a workspace's CPU limit, and nothing starts" "the cgroup delegation"
 step "$NEED_LINGER" "keep $DUSER's services running without a login (lingering)" "lingering for $DUSER"
 step "$NEED_TMPFILES" "make the socket directory $SOCKDIR at every boot (a file in /etc/tmpfiles.d), owned by $DUSER, mode 0750" "the socket directory"
 if [ -n "$INSECURE" ]; then
@@ -639,6 +851,8 @@ if [ -n "$INSECURE" ]; then
 	fi
 fi
 step "$NEED_DAEMON" "install and start $DUSER's rootless daemon with its socket in $SOCKDIR (dockerd-rootless-setuptool.sh install)" "the rootless daemon"
+say "  - read the daemon's user map from its own process (/proc/PID/uid_map of $DUSER's dockerd) and state it in the configuration (CIRAK_UID_MAP in .env): Cirak in a container cannot read it itself, and it proves the statement on the first workspace it starts"
+say "  - pull, as $DUSER into its daemon, exactly these two images by their digests: the workspace image $WSIMAGE and the egress proxy's $EGRESS (Cirak never pulls an image; an image that is there already is not pulled again). Each is then checked to run as a numeric user that is not root, as the Bridge requires. They stay in the daemon: \`undo\` does not remove them"
 if [ "$HAVE_DJ" = 1 ]; then
 	say "  - it REPLACES the existing $DAEMONJSON (the daemon's host line must name the socket directory); a copy is kept as $DAEMONJSON.first-install.bak"
 fi
@@ -649,7 +863,13 @@ fi
 if [ "$NEED_TPL" = 1 ] && [ "$NEED_APPS" = 0 ]; then
 	say "  - the template names the pin of the EXISTING parts directory $APPS (read by the pinned image: \`cirak workspace apps pin\`); the directory is not changed"
 fi
-step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory $APPSROOT is made if it is not there; owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build --without-claude\` for its own release, which downloads the parts and verifies the signature and checksum first; Claude Code is NOT in them" "the parts directory $APPS"
+step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory $APPSROOT is made if it is not there; owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build\` for its own release, which downloads the parts and verifies the signature and checksum first; $(if [ -n "$CLAUDEBIN" ]; then echo "your own copy of Claude Code, $CLAUDEBIN, is copied into them as bin/claude"; else echo "Claude Code is NOT in them"; fi)" "the parts directory $APPS"
+# TRIAL-FIX-6 (#3122): one plain line on Claude Code: when and how it gets there
+if [ -n "$CLAUDEVER" ]; then
+	say "  - Claude Code: YOUR OWN copy ($CLAUDEBIN, version $CLAUDEVER) is copied into the parts when they are built, the template asks for it (claude_cli), and the Bridge's Claude Code adapter is switched on in single_user mode with that command and pin. Cirak holds no Claude login or token: a session starts a workspace; signing in to Claude there is yours to do and is not built yet (ADR-038 A18)"
+else
+	say "  - Claude Code: NOT set up. Without --claude-binary FILE --claude-version X.Y.Z (your own copy; Cirak never brings it) the Bridge refuses a session for Claude Code (claude_off)"
+fi
 step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
 step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
 say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
@@ -658,7 +878,6 @@ if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 ask || { say "Nothing was changed."; exit 1; }
 
 # ---- do it
-as_user() { sudo -u "$DUSER" env "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"; }
 tmp="$(mktemp -d)"
 trap 'finish $?' EXIT
 
@@ -722,6 +941,18 @@ fi
 DUID="$(id -u "$DUSER")"
 DGID="$(id -g "$DUSER")"
 DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+STEP="the cgroup delegation ($DELEGATE)"
+if [ "$NEED_DELEGATE" = 1 ]; then
+	printf '%s' "$DELEGATE_TEXT" > "$tmp/delegate"
+	sudo install -d -m 0755 "$DELEGATE_DIR"
+	sudo install -m 0644 "$tmp/delegate" "$DELEGATE"
+	read -r dsum _ < <(sha256sum -- "$tmp/delegate")
+	record "delegate $DELEGATE $dsum"
+	sudo systemctl daemon-reload
+	if systemctl is-active --quiet "user@$DUID.service" 2>/dev/null; then
+		say "NOTE: the service manager of $DUSER is running already: it takes the delegation after it restarts (sudo systemctl restart user@$DUID.service: that stops $DUSER's daemon and its containers). This script does not restart it."
+	fi
+fi
 STEP="the AppArmor profile for rootlesskit"
 if [ "$NEED_PROFILE" = 1 ]; then
 	cat > "$tmp/profile" <<'EOF'
@@ -751,29 +982,44 @@ fi
 sudo systemd-tmpfiles --create "$TMPFILES"
 STEP="the rootless daemon (dockerd-rootless-setuptool.sh install)"
 if [ "$NEED_DAEMON" = 1 ]; then
-	if [ "$TOOLS_THERE" = 1 ]; then as_user "$TOOLPATH" "$SETUPTOOL" install; else as_user dockerd-rootless-setuptool.sh install; fi
+	rc=0
+	if [ "$TOOLS_THERE" = 1 ]; then as_user "$TOOLPATH" "$SETUPTOOL" install || rc=$?; else as_user dockerd-rootless-setuptool.sh install || rc=$?; fi
+	if [ "$rc" != 0 ]; then # the last lines of what the daemon's user's services said, and the two files its user namespace needs, without any line that looks like a secret
+		echo "first-install: the rootless tool failed (status $rc); the last lines of $DUSER's journal:" >&2
+		sudo journalctl --no-pager -n 40 "_UID=$DUID" 2>&1 | grep -viE 'token|passw|secret|authorization|bearer|credential|key=' | tail -n 20 >&2 || true
+		grep "^$DUSER:" /etc/subuid /etc/subgid >&2 || echo "first-install: $DUSER has no line in /etc/subuid or /etc/subgid: the rootless daemon needs both" >&2
+		(exit "$rc")
+	fi
 	STEP="the rootless daemon's configuration and its start"
 	if [ -n "$INSECURE" ]; then
-		printf '{"hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
+		printf '{"group":"root","hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
 	else
-		printf '{"hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
+		printf '{"group":"root","hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
 	fi
 	if [ "$HAVE_DJ" = 1 ]; then sudo cp -n -p "$DAEMONJSON" "$DAEMONJSON.first-install.bak"; fi # the file the plan said it replaces is kept, before it is replaced
 	sudo install -D -o "$DUID" -g "$DGID" -m 0644 "$tmp/daemon.json" "$DHOME/.config/docker/daemon.json"
 	as_user systemctl --user restart docker
 	n="$WAITS"
 	while [ "$n" -gt 0 ] && ! sudo test -S "$SOCKDIR/docker.sock"; do sleep 1; n=$((n - 1)); done
-	if [ "$WAITS" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; fi
+	if [ "$WAITS" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || { sudo ls -lan "$SOCKDIR" >&2 || true; die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; }; fi
 fi
+STEP="the daemon's limits (docker info)"
+q="$(as_user docker -H "unix://$SOCKDIR/docker.sock" info --format '{{.CPUCfsQuota}}' 2>/dev/null || true)"
+[ "$q" = true ] || die "$DUSER's daemon cannot limit CPU (docker info says CPUCfsQuota is '${q:-nothing}'): the cpu controller is not delegated to its service manager, and the daemon refuses a workspace made with a CPU limit. The file $DELEGATE says it; a manager that ran before the file was written takes it after sudo systemctl restart user@$DUID.service (that stops $DUSER's daemon and containers), then run this again"
+STEP="the daemon's user map (its dockerd's /proc/PID/uid_map)"
+UIDMAP=""
+read_uid_map
+STEP="the two images in $DUSER's daemon (docker pull as $DUSER)"
+pull_images "$WSIMAGE" "$EGRESS"
 STEP="the state tree $DATA"
 if [ "$NEED_TREE" = 1 ]; then
 	sudo install -d -o 65532 -g 65532 -m 0710 "$DATA"
 	record "tree $DATA"
 fi
-sudo setfacl -m "u:$DUID:x" "$DATA"
+sudo setfacl -m "u:$DUID:x,u:$FILTERUID:x,g::---" "$DATA" # the group has nothing: the Bridge accepts exactly this list (user, the daemon's --x, the filter's --x (TRIAL-FIX-9: it looks at the bind sources), group ---, mask --x, other ---); install -m 0710 alone leaves group::--x
 STEP="the templates file $DIR/workspaces.json"
 if [ "$NEED_TPL" = 1 ]; then
-	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["opencode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$PIN" > "$tmp/workspaces.json"
+	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{%s"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$(if [ -n "$CLAUDEVER" ]; then echo '"claude_cli":true,'; fi)" "$PIN" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	record "file $DIR/workspaces.json"
 fi
@@ -781,10 +1027,10 @@ STEP="the file $DIR/.env"
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
-		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" awk '
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" FI_CIRAK_CLAUDE_VERSION="$CLAUDEVER" FI_CIRAK_UID_MAP="$UIDMAP" FI_CIRAK_CONSOLE_PORT="$CPORT" awk '
 		BEGIN {
-			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
-			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS", unc, " ")
+			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID CIRAK_CONSOLE_PORT", set, " ")
+			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE CIRAK_CLAUDE_VERSION CIRAK_UID_MAP", unc, " ")
 		}
 		{
 			out = $0
@@ -795,11 +1041,11 @@ if [ "$NEED_ENV" = 1 ]; then
 	put_env "$tmp/env"
 	record "file $DIR/.env"
 else
-	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR, $DATA and the parts directory CIRAK_APPS=$APPS"
+	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR, $DATA, the parts directory CIRAK_APPS=$APPS and the daemon's user map CIRAK_UID_MAP=$UIDMAP"
 fi
 cd "$DIR"
 STEP="starting the stack (docker compose up -d)"
 docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 STEP=""
-say "Started. The console is on https://localhost:8444 (port CIRAK_CONSOLE_PORT in .env): its one-time setup code is in: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-console"
+say "Started. The console is on $CONSOLE_URL: its one-time setup code is in: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-console"
 say "To undo what this script made: bash first-install.sh undo"

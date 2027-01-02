@@ -27,6 +27,8 @@ type FilterIdentity struct {
 	V         int    `json:"v"`
 	Rootless  bool   `json:"rootless"`
 	DaemonUID uint32 `json:"daemon_uid"`
+	// Unreachable says the filter could not ask the daemon behind it (its /info did not answer, or not with a reading): Rootless is then false for a reason that is NOT "the daemon is not rootless" (TRIAL-FIX-4).
+	Unreachable bool `json:"unreachable,omitempty"`
 	// VolumeMode says the filter is in volume mode (DOCKER-1b): it admits volume mounts and no bind, which is the only way a daemon that runs as root is taken.
 	VolumeMode bool `json:"volume_mode"`
 }
@@ -107,6 +109,9 @@ func ResolveFilteredDaemonMode(ctx context.Context, fs FS, socket string, bridge
 	}
 	if id.VolumeMode != volume {
 		return 0, 0, refuseSocket() // the two ends are not in the same mode: nothing would work, and a bind filter must not be taken for a volume one
+	}
+	if id.Unreachable { // the filter could not ask: that is not "not rootless", and the sentence the caller adds names the socket. In volume mode too (FIX-3109 P3-3135): "could not ask" is not "is root's"
+		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonUnreachable}
 	}
 	if volume {
 		if id.Rootless && (id.DaemonUID == 0 || id.DaemonUID == bridgeUID || id.DaemonUID == filter) || !id.Rootless && id.DaemonUID != 0 { // a root daemon says 0; a rootless one a user of its own

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -115,8 +116,17 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if err := d.fs.ACLSupported(s.StateDir); err != nil {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir: its file system holds no POSIX access lists, which the workspace directories need (ADR-038 7.1, D103); use an ext4 or xfs directory with the acl option")
 	}
-	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid)); err != nil {
-		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, step 2.2)")
+	filter := filterUIDOf(d, s, uint32(uid))
+	warn, err := checkStateDirFor(d.fs, s.StateDir, daemon, uint32(uid), filter)
+	if warn != "" {
+		log.Print(warn)
+	}
+	if err != nil {
+		why := docker.StateDirWhy(d.fs, s.StateDir, daemon, uint32(uid), filter)
+		if why != "" {
+			why = ": " + why
+		}
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, step 2.2)" + why)
 	}
 	// #1668 P3-1 (task #1694): the per-call check fences only what is under the state directory, so an approved root that is it, contains it or lies inside it would let host
 	// sessions see the workspace trees: refused here (stateDirOverlaps).
@@ -250,6 +260,30 @@ func dockerModeLine(rep *report, s workspace.Settings) {
 	}
 }
 
+// checkStateDirFor is docker.CheckStateDir for the state directory with the filter's entry (TRIAL-FIX-9) and the tolerance of TRIAL-FIX-10 (#3171): a state directory an EARLIER release made has the
+// daemon's entry and not the filter's, and the Bridge starts (one plain warning, returned), as it did before; a workspace cannot start until the filter's search entry is there (the script's upgrade
+// gives it, or the line the warning prints). Any other shape is the refusal.
+func checkStateDirFor(fs docker.FS, stateDir string, daemon, bridge, filter uint32) (warn string, err error) {
+	err = docker.CheckStateDir(fs, stateDir, daemon, bridge, filter)
+	if err != nil && filter != 0 && docker.CheckStateDir(fs, stateDir, daemon, bridge) == nil {
+		return fmt.Sprintf("workspace.state_dir: it has no access-list entry for the filter's user %d (made by an earlier release): the Bridge starts, and a workspace cannot start until you run: setfacl -m u:%d:x,u:%d:x,g::--- %s", filter, daemon, filter, stateDir), nil
+	}
+	return "", err
+}
+
+// filterUIDOf is the filter's uid in the filtered bind mode, the owner of the filter's socket (already checked by daemonOf): the folders the filter walks carry its search entry (TRIAL-FIX-9). 0 in
+// every other mode, where nothing else looks at the tree.
+func filterUIDOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) uint32 {
+	if s.DockerMode != workspace.DockerModeFiltered || s.DockerStateVolume != "" {
+		return 0
+	}
+	f, err := docker.CheckFilterSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), bridgeUID)
+	if err != nil {
+		return 0
+	}
+	return f
+}
+
 // daemonOf is the daemon's uid by the mode: the owner of the rootless daemon's own socket (its access list is checked), or, in filtered mode (DOCKER-1 DF-2), the operator's workspace.docker.daemon_uid (D189) once the filter on that
 // socket, its owner and its identity (which must report the same uid) were checked. The check is the same here, in `config check` and in the runtime.
 func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, error) {
@@ -257,6 +291,15 @@ func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, 
 	if s.DockerMode == workspace.DockerModeFiltered {
 		volume := s.DockerStateVolume != ""
 		daemon, _, err := docker.ResolveFilteredDaemonMode(context.Background(), d.fs, sock, bridgeUID, s.DockerDaemonUID, d.peer, volume)
+		var we *workspace.Error
+		if errors.As(err, &we) && we.Reason == workspace.ReasonDaemonUnreachable { // TRIAL-FIX-4: the filter answered and could not ask the daemon: the sentence names the socket and what to look at
+			err = fmt.Errorf("%s answered as the filter, but the filter could not ask the daemon behind it (its /info): %w; is the rootless daemon running, and can the filter's user open the daemon's socket (the socket's group is the usual cause: look at the filter's log)", s.DockerHost, err)
+		}
+		if err == nil && s.DockerUIDMap != "" { // D256: the map the operator stated is judged at the start, in `config check` and here, before anything runs
+			if _, merr := docker.StatedUIDMap(s.DockerUIDMap, s.DockerDaemonUID); merr != nil {
+				return 0, fmt.Errorf("workspace.docker.uid_map: %v (the lines of the daemon's /proc/<pid>/uid_map joined by ';', and one of them maps id 0 to workspace.docker.daemon_uid)", merr)
+			}
+		}
 		if err == nil && volume {
 			daemon = docker.VolumeDaemonUID // DOCKER-1b: the daemon is root's; the plane's lists name a uid that is nobody's
 		}
@@ -287,6 +330,14 @@ func volumeModeOf(s workspace.Settings) *docker.VolumeMode {
 func uidMapFor(d workspaceDeps, s workspace.Settings, bridgeUID uint32) docker.UIDMapSource {
 	if s.DockerStateVolume != "" {
 		return docker.VolumeUIDMap(bridgeUID)
+	}
+	if s.DockerUIDMap != "" { // D256: Cirak in a container cannot read the daemon's /proc/<pid>/uid_map; the operator's statement is used, and proved by the first workspace
+		if src, err := docker.StatedUIDMap(s.DockerUIDMap, s.DockerDaemonUID); err == nil {
+			return src
+		}
+		return func(string, uint32) ([]docker.IDRange, error) {
+			return nil, errors.New("workspace.docker.uid_map is not usable")
+		}
 	}
 	return uidMapOf(d)
 }

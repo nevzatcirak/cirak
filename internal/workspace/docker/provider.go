@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -26,11 +27,15 @@ import (
 type Config struct {
 	// UIDMap is the daemon's own uid map (CONTAINER-UID, #1763): the host uid of the container's user is read from it. Nil: no workspace can be made (the user is then unknown, and an
 	// access list cannot name it).
-	UIDMap    UIDMapSource
-	Socket    string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
-	BridgeID  string // the value of the `cirak.bridge` label: List matches only containers with it
-	StateDir  string // workspace.state_dir
-	BridgeUID uint32
+	UIDMap UIDMapSource
+	// FilterUID is the filter's uid (the owner of its socket) with Filtered in the bind mode: the folders the filter walks to look at a bind source carry its search entry (TRIAL-FIX-9). 0: none.
+	FilterUID uint32
+	// UIDMapStated says that UIDMap is the operator's statement (workspace.docker.uid_map, D256) and not the daemon's own process: the first workspace that starts then proves it (proveStatedUIDMap).
+	UIDMapStated bool
+	Socket       string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
+	BridgeID     string // the value of the `cirak.bridge` label: List matches only containers with it
+	StateDir     string // workspace.state_dir
+	BridgeUID    uint32
 	// Filtered is workspace.docker.mode filtered (DOCKER-1 DF-2): Socket is the filter's, accepted by its owner and its identity answer; the daemon's uid, which the state directory's access
 	// lists name, is the filter's to tell.
 	Filtered bool
@@ -131,6 +136,7 @@ type Provider struct {
 	fmu           sync.Mutex
 	fwds          map[workspace.ID]Forwarder // the open forwarders (W3)
 	cuidMu        sync.Mutex
+	uidProven     atomic.Bool                      // D256: the stated uid map was proved by a file a container user made
 	cuser         map[workspace.ID]string          // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds         map[workspace.ID]Forwarder       // the open code-server forwarders (CS1), under the same lock
 	limMu         sync.Mutex                       // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
@@ -802,13 +808,13 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, fail(err)
 	}
 	if !imageUser.MatchString(img.Config.User) {
-		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImageRoot}
 	}
 	cuid, err := p.containerUIDOf(img.Config.User)
 	if err != nil {
 		return workspace.Workspace{}, err
 	}
-	if _, err := pinDirsVol(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid, p.cfg.Volume != nil); err != nil {
+	if _, err := pinDirsVol(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid, p.cfg.Volume != nil, p.cfg.FilterUID); err != nil {
 		return workspace.Workspace{}, err
 	}
 	if err := p.writeGitConfig(spec.ID); err != nil { // D133
@@ -859,7 +865,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		}
 		if !imageUser.MatchString(pi.Config.User) {
 			_, _ = p.put(ctx, rec, workspace.StatusFailed)
-			return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+			return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImageRoot}
 		}
 		pxUser = pi.Config.User
 	}
@@ -1012,6 +1018,10 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 		if err := p.startApps(ctx, id, tpl); err != nil {
 			return err
 		}
+	}
+	if err := p.proveStatedUIDMap(ctx, id); err != nil { // D256: a map the operator stated is proved by the first workspace that starts
+		_ = p.Stop(ctx, id)
+		return err
 	}
 	if oc {
 		if err := p.ensureForwarder(id); err != nil {

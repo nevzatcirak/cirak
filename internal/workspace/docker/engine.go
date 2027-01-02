@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -258,6 +259,9 @@ func NewEngine(socket string, check func(net.Conn) error) *Engine {
 
 type engineError struct{ Status int }
 
+// filterRefusalText is what the filter (cirak docker-filter) writes in the body of a refusal; the daemon never says it.
+const filterRefusalText = "refused by the filter"
+
 func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %d", e.Status) }
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
@@ -321,6 +325,10 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineBody+1))
 	if err != nil || len(data) > maxEngineBody {
 		return errors.New("the daemon's answer cannot be read")
+	}
+	if resp.StatusCode == http.StatusForbidden && bytes.Contains(data, []byte(filterRefusalText)) { // TRIAL-FIX-9: the filter's own answer, not the daemon's: a closed reason of its own and one line, never the filter's body
+		log.Printf("workspace: the filter refused %s %s (status 403): its own log names the rule", method, RouteOf(path))
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonFilterRefused}
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
 		return &engineError{Status: resp.StatusCode}

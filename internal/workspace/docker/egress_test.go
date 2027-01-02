@@ -608,3 +608,22 @@ func TestAProxyThatCannotBeStartedIsWorkspaceProxyAndTheWorkspaceIsNotStarted(t 
 		t.Fatalf("the workspace was started without its proxy: %v", got)
 	}
 }
+
+// TRIAL-FIX-10 (P3-1 of #3152): the egress proxy's image that would run as root is its own refusal, the same word as the worker's (workspace_image_root), and is never started.
+func TestAnEgressProxyImageThatWouldRunAsRootIsRefusedAsARootImage(t *testing.T) {
+	r, _ := newEgressRig(t, nil)
+	r.d.Mu.Lock()
+	r.d.ImageUserOf = map[string]string{proxyImage: "0"}
+	r.d.Mu.Unlock()
+	_, err := r.p.Create(context.Background(), specOf("claude-only"))
+	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImageRoot)
+	if r.d.Containers["cirak-px-"+string(wsA)] != nil || r.d.Containers["cirak-ws-"+string(wsA)] != nil {
+		t.Errorf("a container was made for a proxy image that runs as root: %v", r.d.Containers)
+	}
+	// and a missing one is the other word
+	r2, _ := newEgressRig(t, nil)
+	r2.d.ImageUserOf = map[string]string{}
+	r2.d.NoImage = true
+	_, err = r2.p.Create(context.Background(), specOf("claude-only"))
+	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImage)
+}

@@ -339,7 +339,7 @@ func (r recordingWriter) WriteFile(p string, _ []byte, _ os.FileMode) error {
 func TestVolumeModePinsTheTwoFilesOfTheWorkspaceDirectoryAndTheBindModeDoesNot(t *testing.T) {
 	root := workID()
 	f := newFakeFS()
-	if _, err := pinDirsVol(f, state, wsA, tDaemon, tBridge, tCont, true); err != nil {
+	if _, err := pinDirsVol(f, state, wsA, tDaemon, tBridge, tCont, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{pinnedSettingsName, pinnedGitName} {
@@ -364,7 +364,7 @@ func TestVolumeModePinsTheTwoFilesOfTheWorkspaceDirectoryAndTheBindModeDoesNot(t
 	bad := f.files[root+"/"+pinnedSettingsName]
 	bad.Mode = 0o666
 	f.files[root+"/"+pinnedSettingsName] = bad
-	if _, err := pinDirsVol(f, state, wsA, tDaemon, tBridge, tCont, true); err == nil {
+	if _, err := pinDirsVol(f, state, wsA, tDaemon, tBridge, tCont, true, 0); err == nil {
 		t.Error("a pinned file with another mode was accepted")
 	}
 }
