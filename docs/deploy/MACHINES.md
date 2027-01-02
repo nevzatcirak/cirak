@@ -1,6 +1,6 @@
 # Machines: the loopback listener (ADR-042 M1.1)
 
-Off by default. This slice is the first half of "workspaces on several machines": a listener on **loopback only** and the closed control calls and the `run` stream a machine may use. Nothing in the Bridge asks a machine for anything yet.
+**Experimental, off by default.** Workspaces on your other machines are not part of the main way (Cirak in Docker, for one person); what is missing is in [the README](../../README.md#experimental-off-by-default). This slice is the first half of "workspaces on several machines": a listener on **loopback only** and the closed control calls and the `run` stream a machine may use. Nothing in the Bridge asks a machine for anything yet.
 
 | key | env | meaning |
 | --- | --- | --- |

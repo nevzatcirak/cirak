@@ -173,7 +173,7 @@ func TestNoServiceOfTheFirstWayAddsACapabilityOrIsPrivileged(t *testing.T) {
 // files must be the ones the image was made with.
 func TestTheReadmeDownloadsFromATagAndNeverFromMain(t *testing.T) {
 	readme := read(t, "README.md")
-	i := strings.Index(readme, "## Install with Docker (experimental)")
+	i := strings.Index(readme, "## Install\n")
 	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
 	n := 0
 	for _, l := range strings.Split(sec, "\n") {
