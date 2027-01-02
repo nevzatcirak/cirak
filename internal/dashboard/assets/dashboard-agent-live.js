@@ -42,7 +42,9 @@
       tm.textContent = hm(s.at); tm.setAttribute('datetime', s.at); m.className = 'as-m'; m.appendChild(D.el('span', L.sw(s, true), 'as-t'));
       li.appendChild(tm); li.appendChild(m); LI.insertBefore(li, LI.firstChild);
     });
-    while (LI.children.length > CAP) { LI.removeChild(LI.lastChild); }
+    var rows = 0; // the day headings are not steps: 30 steps are kept, and a heading with nothing under it goes
+    Array.prototype.forEach.call(LI.children, function (li) { if (li.getAttribute('data-st')) { rows++; } });
+    while (LI.lastChild && (rows > CAP || !LI.lastChild.getAttribute('data-st'))) { if (LI.lastChild.getAttribute('data-st')) { rows--; } LI.removeChild(LI.lastChild); }
     held = []; NW.hidden = true; shown();
   }
   function reading() { var r = LI.getBoundingClientRect(); return r.top < (window.innerHeight || 0); }

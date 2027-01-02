@@ -42,6 +42,7 @@ type asStep struct {
 	When     string // HH:MM UTC; the page's script writes it in the person's own zone
 	WhenISO  string
 	Fold     int    // > 1: that many reads folded into this step
+	Day      string // a heading of the list above this step: the step is the first (newest) of another day; "" otherwise
 	Key      string // the time (to the second) and the station, as the page's script knows a step of the live answer: one of the same second and station is that one
 	Item     string // the id of the step in the list (the script keeps an open step by it)
 	at       time.Time
@@ -162,11 +163,15 @@ func (d *dash) agentStoryOf(l i18n.Lang, m TranscriptModel, harness, id string) 
 		folded = append(folded, s)
 	}
 	st.Total = len(folded)
+	prev := ""
 	for i := len(folded) - 1; i >= 0 && len(st.Steps) < storyMax; i-- { // newest first
 		s := folded[i]
 		if !s.at.IsZero() {
 			s.When, s.WhenISO = stepWhen(l, s.at, now), s.at.UTC().Format(time.RFC3339)
 			s.Key = strconv.FormatInt(s.at.Unix()*1000, 10) + "|" + s.Station
+			if day := stepDay(l, s.at, now); day != prev {
+				s.Day, prev = day, day
+			}
 		}
 		st.Steps = append(st.Steps, s)
 	}
@@ -193,23 +198,25 @@ const agentStoryTemplates = `{{define "agentstory"}}<div class="ag2">` + agentSt
 {{with .Work}}{{if .Earlier}}<details class="ag2-earlier"><summary class="fold"><b>{{t $.Lang "as.earlier"}}</b></summary><ol class="arun-rows">{{range .Earlier}}<li><span class="arun-when">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="dt">{{.When}}</time>{{end}}</span><span class="arun-what">{{if .Line}}<span class="arun-line">{{.Line}}</span>{{else}}<span class="arun-known">{{.Known}}</span>{{end}}</span><span class="arun-size">{{.Size}}</span></li>{{end}}</ol></details>{{end}}{{end}}
 </div>{{end}}
 {{define "astory"}}{{with .Story}}<section class="asteps" id="asteps" aria-labelledby="h-did"><div class="sec"><h2 id="h-did">{{t $.Lang "as.h"}}</h2><span>{{tn $.Lang "as.count" .Total}}</span><button class="act" type="button" id="as-all" hidden>{{t $.Lang "as.all"}}</button></div>
-{{if .Steps}}<ol id="as-list"{{with index .Steps 0}}{{if .WhenISO}} data-newest="{{.WhenISO}}"{{end}}{{end}}>
-{{range .Steps}}<li data-st="{{.Station}}" data-item="{{.Item}}"{{if .WhenISO}} data-key="{{.Key}}"{{end}}{{if .Failed}} class="bad"{{end}}>{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="st">{{.When}}</time>{{else}}<span></span>{{end}}<div class="as-m"><span class="as-t">{{.Title}}</span>{{with .Sentence}}<p class="as-say">{{.}}</p>{{end}}</div><span class="as-d">{{.Dur}}</span>{{if .OpenHref}}<a class="as-io" href="{{.OpenHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "as.open"}}</a>{{end}}</li>
-{{end}}</ol><button type="button" class="act" id="as-new" role="status" hidden data-new="{{t $.Lang "as.new"}}" data-new1="{{t $.Lang "as.new.one"}}"></button>{{else}}<p class="soft">{{t $.Lang "as.none"}}</p>{{end}}
+{{if .Steps}}<button type="button" class="btn" id="as-new" role="status" hidden data-new="{{t $.Lang "as.new"}}" data-new1="{{t $.Lang "as.new.one"}}"></button>
+<ol id="as-list"{{with index .Steps 0}}{{if .WhenISO}} data-newest="{{.WhenISO}}"{{end}}{{end}}>
+{{range .Steps}}{{if .Day}}<li class="as-day">{{.Day}}</li>{{end}}<li data-st="{{.Station}}" data-item="{{.Item}}"{{if .WhenISO}} data-key="{{.Key}}"{{end}}{{if .Failed}} class="bad"{{end}}>{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="">{{.When}}</time>{{else}}<span></span>{{end}}<div class="as-m"><span class="as-t">{{.Title}}</span>{{with .Sentence}}<p class="as-say">{{.}}</p>{{end}}</div><span class="as-d">{{.Dur}}</span>{{if .OpenHref}}<a class="as-io" href="{{.OpenHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "as.open"}}</a>{{end}}</li>
+{{end}}</ol>{{else}}<p class="soft">{{t $.Lang "as.none"}}</p>{{end}}
 {{if .Partial}}<p class="label">{{t $.Lang "as.partial"}}</p>{{end}}{{with .Older}}<p><a class="act" href="{{.}}">{{t $.Lang "as.whole"}}</a></p>{{end}}</section>{{end}}{{end}}
 {{define "aresult"}}{{with .Story}}<section class="aresult" aria-labelledby="h-res"><h2 id="h-res" class="agent-h">{{t $.Lang "as.result"}}</h2><dl class="agent-dl">
 <div><dt>{{t $.Lang "as.lines"}}</dt><dd>{{if .HasLines}}<span class="plus">+{{.Added}}</span> <span class="minus">−{{.Removed}}</span>{{if .Unread}} <span class="soft">{{t $.Lang "as.unread" .Unread}}</span>{{end}}{{else}}{{t $.Lang "as.nolines"}}{{end}}</dd></div>
 {{with $.Branch}}<div><dt>{{t $.Lang "agent.fact.branch"}}</dt><dd>{{.}}</dd></div>{{end}}
 </dl>{{with $.WorkIs}}<h3 class="agent-h">{{t $.Lang "arch.work"}}</h3><p class="agent-work-is">{{.}}</p>{{end}}</section>{{end}}<details class="atech"><summary class="fold"><b>{{t $.Lang "as.tech"}}</b></summary>{{if or $.ChangesLabel $.Facts}}<dl class="agent-dl">{{if $.ChangesLabel}}<div class="agent-dl-changes"><dt><a href="{{$.Href}}?tab=changes" title="{{$.ChangesTitle}}">{{t $.Lang "agent.changes"}}</a></dt><dd>{{if $.ChangesCount}}{{$.ChangesCount}}{{else}}{{t $.Lang "agent.changes.view"}}{{end}}</dd></div>{{end}}{{range $.Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}{{with $.Why}}<h3 class="agent-h">{{t $.Lang "agent.whyName" $.Name}}</h3><p>{{.}}</p>{{end}}</details>{{end}}`
 
-// stepWhen writes a step's time one way: "17:48" for today, "yesterday 17:48" or "28 Dec 17:48" for another day, UTC (the page's script writes it in the reader's own zone, the same way).
+// stepWhen writes a step's time: the hour only ("17:48", UTC; the page's script writes it in the reader's own zone). The day of a step that is not today is a heading of the list (stepDay).
 func stepWhen(l i18n.Lang, at, now time.Time) string {
-	at = at.UTC()
+	return at.UTC().Format("15:04")
+}
+
+// stepDay is the day heading above the steps of another day, "" for today ("Yesterday", "28 Dec", "28 Dec 2025"), by the page's clock in UTC.
+func stepDay(l i18n.Lang, at, now time.Time) string {
 	if w := dayWord(l, at, now); w != l.T("day.today") {
-		if at.Year() == now.UTC().Year() && strings.EqualFold(w, l.T("day.yesterday")) {
-			w = strings.ToLower(w)
-		}
-		return w + " " + at.Format("15:04")
+		return w
 	}
-	return at.Format("15:04")
+	return ""
 }

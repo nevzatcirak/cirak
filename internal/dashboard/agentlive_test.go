@@ -119,7 +119,7 @@ class E {
 const ids = {};
 for (const id of ['agent-live', 'al-svg', 'al-map', 'al-now', 'al-count', 'al-red', 'al-latest', 'al-feed', 'live-words']) { ids[id] = new E(id === 'al-svg' ? 'svg' : 'x'); }
 ids['agent-live'].setAttribute('data-href', '/projects/api/main/hopper'); ids['agent-live'].hidden = true;
-if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].getBoundingClientRect = () => ({ top: listTop }); ids['as-list'].scrollIntoView = () => { scrolledTo++; }; ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); li.setAttribute('data-st', r.st || r); if (r.key) li.setAttribute('data-key', r.key); ids['as-list'].appendChild(li); });
+if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].getBoundingClientRect = () => ({ top: listTop }); ids['as-list'].scrollIntoView = () => { scrolledTo++; }; ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); if (r !== 'heading') li.setAttribute('data-st', r.st || r); if (r.key) li.setAttribute('data-key', r.key); ids['as-list'].appendChild(li); });
   ids['as-new'] = new E('button'); ids['as-new'].hidden = true; ids['as-new'].setAttribute('data-new', '{0} new steps'); ids['as-new'].setAttribute('data-new1', '1 new step'); }
 ids['live-words'].textContent = JSON.stringify(cfg.words);
 const docLs = {}; const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener(t, f) { (docLs[t] = docLs[t] || []).push(f); } };
@@ -481,5 +481,15 @@ func TestV62TheMapFiltersTheStepsAndNewStepsWaitWhileTheListIsInSight(t *testing
 	cap := runAgentLive(t, map[string]any{"list": map[string]any{"newest": "2026-12-31T11:59:00Z", "rows": many}, "steps": []any{map[string]any{"render": fresh}}})
 	if len(cap[0].Rows) != 30 {
 		t.Errorf("the list holds 30: %d", len(cap[0].Rows))
+	}
+	// a day heading with no step under it goes (V6-2c): 28 steps and a heading, two new steps are 30 steps, and the heading is the list's last
+	var head []any
+	for i := 0; i < 28; i++ {
+		head = append(head, "files")
+	}
+	head = append(head, "heading")
+	h := runAgentLive(t, map[string]any{"list": map[string]any{"newest": "2026-12-31T11:59:00Z", "rows": head}, "steps": []any{map[string]any{"render": fresh}}})
+	if len(h[0].Rows) != 30 {
+		t.Errorf("an empty day heading stays at the end of the list: %d rows", len(h[0].Rows))
 	}
 }
