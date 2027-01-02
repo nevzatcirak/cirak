@@ -363,6 +363,9 @@ func (h *Harness) FindExecution(exec string, sessions []string) claudecode.Found
 // InFlight is the read-only count of Claude Code executions that are not terminal (the admin status adds it to the OpenCode count).
 func (h *Harness) InFlight() int { return h.ex.InFlight() }
 
+// InFlightRuns names the bounded in-flight runs of the executor (admin.Status's list, #3211).
+func (h *Harness) InFlightRuns() []execution.InFlightRun { return h.ex.InFlightRuns() }
+
 // UnresolvedExited lists, bounded, the executions that still count in flight although their child is gone (R4-INFLIGHT): the admin
 // status carries it so `cirak status` and the restart refusal can name them.
 func (h *Harness) UnresolvedExited() []execution.UnresolvedRun { return h.ex.UnresolvedExited() }

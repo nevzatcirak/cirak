@@ -103,6 +103,9 @@ type Status struct {
 	// Unresolved lists, bounded, the executions that still count in InFlight although their child is gone (exited, process group
 	// empty) and whose verdict is unknown (R4-INFLIGHT). Absent from an older server: the reader then knows only the count.
 	Unresolved []execution.UnresolvedRun `json:"unresolved,omitempty"`
+	// InFlightRuns lists, bounded, the runs that count in InFlight with their session, execution, start time and one closed word
+	// (working or no_answer). Absent from an older server: the reader then knows only the count.
+	InFlightRuns []execution.InFlightRun `json:"in_flight_runs,omitempty"`
 	// Protocol, Version and Listen are added by protocol 1 (ADR-032 S2). An older server omits them, and an older client
 	// ignores them (Call decodes without DisallowUnknownFields).
 	Protocol int       `json:"protocol,omitempty"`
@@ -171,6 +174,11 @@ type StatusReporter interface {
 // UnresolvedReporter is the optional second source of OpStatus: the executions that count in flight with their child gone.
 type UnresolvedReporter interface {
 	UnresolvedExited() []execution.UnresolvedRun
+}
+
+// InFlightRunReporter is the optional second source of OpStatus: the bounded list of runs that count in flight.
+type InFlightRunReporter interface {
+	InFlightRuns() []execution.InFlightRun
 }
 
 // ClaudeReleaser is the Claude Code release (ADR-021 §3 last bullet, D14 Q8): the same admin
@@ -446,6 +454,12 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 		st := &Status{InFlight: s.Status.InFlight(), Protocol: Protocol, Version: s.Version, Listen: s.listener()}
 		if u, ok := s.Status.(UnresolvedReporter); ok {
 			st.Unresolved = u.UnresolvedExited()
+		}
+		if r, ok := s.Status.(InFlightRunReporter); ok {
+			st.InFlightRuns = r.InFlightRuns()
+			if len(st.InFlightRuns) > execution.MaxInFlightListed {
+				st.InFlightRuns = st.InFlightRuns[:execution.MaxInFlightListed]
+			}
 		}
 		return Response{Outcome: "ok", Status: st}
 	}
