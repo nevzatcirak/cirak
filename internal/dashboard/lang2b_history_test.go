@@ -45,8 +45,8 @@ func TestHistoryInTurkishSaysItsStatesAndItsNotes(t *testing.T) {
 // LAYOUT-4: the Turkish History, as drawn: the days are Bugün, Dün and a date; the outcomes are words; "Daha eski" below.
 func TestHistoryInTurkishAsDrawn(t *testing.T) {
 	b := histGetLang(t, &fakeHistory{read: multiDay()}, histRows, "/history", "tr")
-	for _, want := range []string{`<h1 id="h-main">Geçmiş</h1>`, `<h2 class="days-h">Bugün</h2>`, `<h2 class="days-h">Dün</h2>`, `<h2 class="days-h">26 Aralık Cumartesi</h2>`, `<span class="days-out ">bitti</span><span class="days-took">1 sa</span>`,
-		`<span class="days-out days-bad">hata</span><span class="days-took">10 dk</span>`, `>Daha eski</a>`} {
+	for _, want := range []string{`<h1 id="h-main">Geçmiş</h1>`, `<h2 class="days-h">Bugün</h2>`, `<h2 class="days-h">Dün</h2>`, `<h2 class="days-h">26 Aralık Cumartesi</h2>`, `>Bitti · 1 sa</small>`,
+		`<small class="one badt">Hata · 10 dk</small>`, `>Daha eski</a>`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the Turkish History lacks %q", want)
 		}

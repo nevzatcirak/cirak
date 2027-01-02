@@ -80,8 +80,8 @@ func TestHistoryListsSeveralDaysUnderEachOtherWithAnOutcomeAndADuration(t *testi
 		}
 		last = i
 	}
-	for _, want := range []string{`<a class="days-row" href="/session/opencode/ses_a">`, `<span class="days-name">Kindi</span><span class="days-job">Testing sign-in</span>`, `<span class="days-out ">done</span><span class="days-took">1 h</span>`,
-		`<span class="days-out days-bad">failed</span><span class="days-took">10 min</span>`, `<span class="days-job">Yesterday job</span>`, `<span class="days-took">42 min</span>`, `<span class="days-took">1 h 5 min</span>`, `href="/sessions"`, `rel="stylesheet" href="/dashboard-days.css"`} {
+	for _, want := range []string{`<a class="row" href="/session/opencode/ses_a">`, `<b class="one">Kindi</b>`, `<span class="one">Testing sign-in</span>`, `>Done · 1 h</small>`,
+		`<small class="one badt">Failed · 10 min</small>`, `<span class="one">Yesterday job</span>`, ` · 42 min</small>`, ` · 1 h 5 min</small>`, `href="/sessions"`, `rel="stylesheet" href="/dashboard-days.css"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -131,7 +131,7 @@ func TestHistoryProjectSwitchKeepsOneProjectsRowsAndNamesAllOfThem(t *testing.T)
 		t.Error("a row of another project is listed")
 	}
 	_, none := histGet(t, f, histRows, "/history?project=nothing")
-	if strings.Contains(none, `class="days-row"`) || strings.Contains(none, "<script>") {
+	if strings.Contains(none, `class="row"`) || strings.Contains(none, "<script>") {
 		t.Error("an unknown project lists rows")
 	}
 	_, all := histGet(t, f, histRows, "/history")
@@ -219,7 +219,7 @@ func TestHistoryATitleOrAnUnknownSessionIsEscapedAndGetsALetterFace(t *testing.T
 	if strings.Contains(body, "<img src=x") || !strings.Contains(body, "&lt;img src=x") {
 		t.Error("a title is not escaped")
 	}
-	if strings.Contains(body, `href="/session/claudecode/zzz"`) || !strings.Contains(body, `face--letter`) {
+	if strings.Contains(body, `href="/session/claudecode/zzz"`) || !strings.Contains(body, `<span class="face" aria-hidden="true">`) {
 		t.Error("a link to a session the Bridge does not list, or no letter face")
 	}
 }
@@ -230,7 +230,7 @@ func TestHistoryALongListKeepsALimitedNumberOfRows(t *testing.T) {
 		es = append(es, HistoryEntry{T: histNow.Add(-time.Hour + time.Duration(i)*time.Second), Session: "opencode:s" + strings.Repeat("a", 1+i/26) + string(rune('a'+i%26)), Title: "t", State: "running"})
 	}
 	_, body := histGet(t, &fakeHistory{read: HistoryRead{Entries: es}}, nil, "/history")
-	if n := strings.Count(body, `class="days-row"`); n != maxHistoryRows {
+	if n := strings.Count(body, `<b class="one">`); n != maxHistoryRows {
 		t.Errorf("%d rows", n)
 	}
 }
@@ -267,11 +267,11 @@ func TestHistoryASessionWithoutAnAgentIsNamedByItsFirstTitleNotASession(t *testi
 		{T: at(20), Session: "opencode:ses_w", Title: "walk", State: "completed"},
 	}}
 	_, body := histGet(t, &fakeHistory{read: r}, nil, "/history")
-	if !strings.Contains(body, `<span class="days-name">walk</span>`) || strings.Count(body, `class="days-row"`) != 1 {
+	if !strings.Contains(body, `<b class="one">walk</b>`) || strings.Count(body, `<b class="one">`) != 1 {
 		t.Errorf("the row is not named walk: %s", body)
 	}
 	_, body = histGet(t, &fakeHistory{read: HistoryRead{Entries: r.Entries[:1]}}, nil, "/history")
-	if strings.Contains(body, `class="days-row"`) {
+	if strings.Contains(body, `<b class="one">`) {
 		t.Error("a job that never left submitting is listed")
 	}
 }
