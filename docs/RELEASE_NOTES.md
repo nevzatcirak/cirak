@@ -19,13 +19,13 @@ This part is written for the person who runs Cirak. It lists what this release h
 - **Every agent has a name of our list and a face**, an OpenCode session too. The name belongs to the session and stays the same after a restart. The page of an OpenCode agent is still the session page of rc.33; the new page for it follows.
 - **Long OpenCode sessions work.** OpenCode keeps with each message the whole text of every file a turn changed. Over 8 MiB Cirak could not read the session: a working agent was shown as unknown, and after that every prompt was refused. That part is skipped now while it is read.
 - **An OpenCode session whose last answer never ended can go on.** After a restart of OpenCode or of Cirak in the middle of a run, the refusal of a prompt says that the answer looks orphaned, and the same prompt with `settle_orphan` goes through: Cirak looks twice, writes an audit line and sends it. It cannot prove that a process the old answer started is dead.
-- **Stopping a run refuses its open question first.** A permission question of a stopped OpenCode run no longer keeps the session waiting, and the card on Home says what you can do. Allowing a question from the console is not in this release.
+- **Stopping a run refuses its open question first.** A permission question of a stopped OpenCode run's own session no longer keeps the session waiting (a question of a helper it started may still), and the card on Home says what you can do. Allowing a question from the console is not in this release.
 - **Chat can open an OpenCode session on a server with a projects folder.** rc.33 said so, and on such a server it did not hold: a folder where no session may be made was counted too.
 - **`cirak upgrade`, `cirak restart` and `cirak stop` name the run they wait for**: which session, since when, whether it works or gives no answer, and what `--force` would lose.
 
 ### The install with Docker
 
-- **The first install with workspaces has run from nothing to the end** on clean Ubuntu 24.04 machines of GitHub, amd64 and arm64: images, install, sign-in, a project, a workspace, the console, an upgrade and the undo. It has not been run on a server that already has a Cirak, and no image is published yet: the images are built from this repository.
+- **The first install with workspaces has run from nothing to the end** on clean Ubuntu 24.04 machines of GitHub: images, install, sign-in, a project, a workspace, the console, an upgrade and the undo. The workflow runs on amd64; the same steps ran once on GitHub's arm64 machine (2 January, before this release was cut). It has not been run on a server that already has a Cirak, and no image is published yet: the images are built from this repository.
 
 ### What is off in this release
 
@@ -35,6 +35,7 @@ This part is written for the person who runs Cirak. It lists what this release h
 ### Going back to rc.33
 
 - Nothing has to be removed, as long as the two new settings are not in your configuration file: rc.33 refuses a name it does not know.
+- An install with Docker and workspaces that was upgraded to rc.34 is not taken back to rc.33 by the script: rc.33 refuses the folders' new access entry.
 
 ## v0.1.0-rc.33 (released 2 January)
 
