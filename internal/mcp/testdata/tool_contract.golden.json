@@ -5814,6 +5814,10 @@
           ],
           "maxLength": 265,
           "type": "string"
+        },
+        "settle_orphan": {
+          "description": "opencode: only; set it on the SAME prompt again when the refusal says an earlier answer of the session never ended and looks orphaned: the Bridge then gives that answer up (it checks again that OpenCode is idle, nothing was written for the no-progress bound and no question is pending) and sends the prompt; OpenCode offers no proof that a process its tool started is dead",
+          "type": "boolean"
         }
       },
       "required": [

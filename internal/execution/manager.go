@@ -44,6 +44,10 @@ type PromptSpec struct {
 	Model    string
 	Agent    string
 	Validate func(context.Context) error
+	// SettleOrphan (OC-ORPHAN #3212) asks the admission to give up an assistant message that never ended when the native evidence proves it an orphan (orphan.go). OrphanSettled, when set, gets the
+	// native id of the message that was given up (for the audit line). Nothing is given up without the flag.
+	SettleOrphan  bool
+	OrphanSettled *string
 }
 type Error struct {
 	Code        string `json:"code"`
@@ -307,12 +311,16 @@ type Manager struct {
 	monitorMax time.Duration
 	// settled is, per native session, the end of the newest run interrupt_execution settled (OC-RUN, #3177); guarded by mu.
 	settled map[string]time.Time
+	// orphanGap is the time between the two looks that call an unfinished message an orphan (OC-ORPHAN #3212).
+	orphanGap time.Duration
+	// orphaned is, per native session, the time of the newest write of an orphaned message that settle_orphan gave up; it is not dropped when the next prompt is admitted (guarded by mu).
+	orphaned map[string]time.Time
 }
 
 func New(r Runner) *Manager { return NewWithTiming(r, 5*time.Minute, 500*time.Millisecond) }
 func NewWithTiming(r Runner, timeout, interval time.Duration) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{board: steps.NewBoard(), r: r, runs: map[string]*run{}, busy: map[string]string{}, lifecycle: map[string]string{}, keys: map[string]string{}, fingerprints: map[string][32]byte{}, pending: map[string]chan struct{}{}, ctx: ctx, cancel: cancel, timeout: timeout, interval: interval, replies: map[replyKey]*replyRecord{}, processStart: time.Now().UTC().Format("2006-01-02T15:04:05Z"), reconcileTimeout: 5 * time.Second, reconcileSlots: make(chan struct{}, 4), admissionSlots: make(chan struct{}, 4), stallThreshold: defaultStallThreshold, toolLongThreshold: defaultToolLongThreshold, clock: time.Now}
+	return &Manager{board: steps.NewBoard(), r: r, runs: map[string]*run{}, busy: map[string]string{}, lifecycle: map[string]string{}, keys: map[string]string{}, fingerprints: map[string][32]byte{}, pending: map[string]chan struct{}{}, ctx: ctx, cancel: cancel, timeout: timeout, interval: interval, replies: map[replyKey]*replyRecord{}, processStart: time.Now().UTC().Format("2006-01-02T15:04:05Z"), reconcileTimeout: 5 * time.Second, orphanGap: 5 * time.Second, reconcileSlots: make(chan struct{}, 4), admissionSlots: make(chan struct{}, 4), stallThreshold: defaultStallThreshold, toolLongThreshold: defaultToolLongThreshold, clock: time.Now}
 }
 func (m *Manager) Close() {
 	m.mu.Lock()
@@ -635,8 +643,10 @@ retry:
 		return Execution{}, false, err
 	}
 	if opencode.UnfinishedAssistant(history) && !m.abandonedOnly(session, history) {
-		release()
-		return Execution{}, false, Fail("SESSION_BUSY", "unfinished native assistant message")
+		if err := m.orphanAdmission(ctx, r, spec, history); err != nil {
+			release()
+			return Execution{}, false, err
+		}
 	}
 	{
 		p := r
@@ -939,6 +949,9 @@ func (m *Manager) settleable(x *run) bool {
 func (m *Manager) abandonedOnly(session string, history []opencode.Message) bool {
 	m.mu.Lock()
 	cutoff, ok := m.settled[session]
+	if o, oo := m.orphaned[session]; oo && (!ok || o.After(cutoff)) { // OC-ORPHAN: an orphan given up stays given up (until the Bridge restarts; then the evidence is read again)
+		cutoff, ok = o, true
+	}
 	m.mu.Unlock()
 	if !ok {
 		return false

@@ -12,6 +12,10 @@ Bridge never performs it and has no tool for it. Claude Chat (or any MCP client)
 must never be asked to perform it, and the native credential must never be pasted
 into a chat, an issue, a log or a command line.
 
+## The way first (OC-ORPHAN, task #3212): no deletion on the host
+
+Since the release that carries task #3212, a person does not need Step 3 for this case. `send_prompt` refuses the next prompt of such a session in words: *an earlier answer of this session never ended ... looks orphaned ... send the same prompt again with `settle_orphan=true`*. It says so only when it can prove it at that moment, with no write to OpenCode's store and nothing remembered by the Bridge (so it holds after any number of restarts): OpenCode says the session is idle or absent; nothing in the session (message created or completed, part started or ended) was written for the no-progress bound (default 2 minutes); the Bridge has no run on the session; no question is pending. Sending the same prompt again with `settle_orphan=true` looks a second time a few seconds later, gives the message up (the messages up to the newest write no longer refuse the session), sends the prompt, and writes the audit line `prompt submission` with `settle_orphan=true` and `orphan_message=<native id>`. OpenCode offers no proof that a process a tool of that message started is dead: giving the message up does not stop one. A message that is still written to, a busy or unreadable status or a pending question is refused as before, and Step 3 below stays the last resort (or stop the process yourself).
+
 ## What happens
 
 If OpenCode restarts while an assistant turn is running a tool call, the assistant

@@ -123,8 +123,9 @@ type args struct {
 	IdempotencyKey  string `json:"idempotency_key"`
 	Model           string `json:"model"`
 	Agent           string `json:"agent"`
-	MaxTurns        int    `json:"max_turns"`   // send_prompt, claudecode (RUN-LIMITS)
-	MaxMinutes      int    `json:"max_minutes"` // send_prompt, claudecode (RUN-LIMITS)
+	MaxTurns        int    `json:"max_turns"`     // send_prompt, claudecode (RUN-LIMITS)
+	MaxMinutes      int    `json:"max_minutes"`   // send_prompt, claudecode (RUN-LIMITS)
+	SettleOrphan    bool   `json:"settle_orphan"` // send_prompt, opencode (OC-ORPHAN)
 	RepositoryID    string
 	WorkspaceID     string
 	ParentSessionID string
@@ -451,8 +452,12 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		if e != nil {
 			return nil, e
 		}
-		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate})
+		var orphan string
+		x, replay, e := s.Runs.SendPrompt(ctx, c, execution.PromptSpec{Session: id, Prompt: prompt, Key: a.IdempotencyKey, Model: model, Agent: agent, Validate: validate, SettleOrphan: a.SettleOrphan, OrphanSettled: &orphan})
 		release(e)
+		if record != nil {
+			record.orphan = orphan
+		}
 		record.replay = replay
 		return x, e
 	case "wait_execution":
@@ -656,7 +661,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		register[SessionInput, Capabilities](server, s, "get_harness_capabilities", "Inspect native agents and API declarations for an authorized session. Prefer native subagents for large exploration/review when permitted; no Claude Chat spawning API is assumed.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
 		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode allowlist, or for claudecode: an exact entry of harness.claude.models, or, when that is not set, one of Claude Code's own aliases (default, opus, sonnet, haiku; default is what runs when none is said; a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.", func(a PromptInput) args {
-			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent, MaxTurns: a.MaxTurns, MaxMinutes: a.MaxMinutes}
+			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent, MaxTurns: a.MaxTurns, MaxMinutes: a.MaxMinutes, SettleOrphan: a.SettleOrphan}
 		})
 		if s.Messages != nil {
 			register[MessageInput, MessageOutput](server, s, "send_message", sendMessageDescription, func(a MessageInput) args {
