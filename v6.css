@@ -228,3 +228,7 @@ p.label.pj-sub { margin: 6px 0 0; }
   .arun-line { font-weight: 600; }
   .agent-said { margin-top: 24px; }
 }
+/* the desk's look at V6-1 (#3184): the card's action at the right on a wide page, the bar's word on one line, one heading over the map on a phone, air beside a face */
+@media (min-width: 768px) { .v6 .wait .need-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; align-items: center; } .v6 .wait .need-acts { grid-column: 2; grid-row: 1 / 3; margin: 0; } }
+@media (max-width: 767px) { nav[aria-label] a[aria-current] { white-space: nowrap; } .arow { column-gap: 14px; } }
+@media (max-width: 1023px) { .v6 .hm h2[id^="h-live"], .v6 .hm #live > h2, .v6 .hm #live > header h2 { position: absolute; clip-path: inset(50%); } }

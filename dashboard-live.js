@@ -18,7 +18,7 @@
     if (p) { p.appendChild(e); }
     return e;
   }
-  function on(a) { return a.state === 'working' || a.waiting; }
+  function on(a) { return a.kind === 'works' || a.kind === 'waits'; }
   function pt(r, d) { return [180 + r * SIN(d * PI / 180), 172 - r * COS(d * PI / 180)]; }
   function who(a) { return a.agent.charAt(0).toUpperCase() + a.agent.slice(1); }
   function sw(s, past) {
@@ -27,11 +27,11 @@
   }
   function step(a) { return a.current ? sw(a.current) : ''; }
   function said(a) {
-    if (a.waiting) { return t('state.waiting'); }
-    if (a.state === 'working') { return step(a) || t('state.working'); }
+    if (a.kind === 'waits') { return t('state.waiting'); }
+    if (a.kind === 'works') { return step(a) || t('state.working'); }
     return a.end ? t('end.' + a.end.kind) : t('state.' + a.state);
   }
-  function run(a) { return a.state === 'working' && !a.waiting; }
+  function run(a) { return a.kind === 'works'; }
   var R1 = 'M-6.5 0a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0', DOT = [['M-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0', 'F', '', 0]];
   var G = {
     read: [['M-5-7h6l4 4V7H-5z', 'F', 'B', 1.5], ['M-2.5 0h5M-2.5 3h5', '', 'B', 1.2]], command: [['M-9-6h18v12h-18z', 'F', 'B', 1.5], ['M-5.5-2.5l2.5 2.5-2.5 2.5M0 3h4.5', '', 'B', 1.5]],
@@ -94,7 +94,7 @@
   function paint() {
     var k = 0;
     recs.forEach(function (r) {
-      var a = r.a, w = run(a), yel = a.waiting;
+      var a = r.a, w = run(a), yel = a.kind === 'waits';
       r.line.setAttribute('stroke-width', w ? '2.5' : '1.5');
       r.face.setAttribute('stroke', HL);
       r.ring.setAttribute('visibility', (w && !still) || yel ? 'visible' : 'hidden');
@@ -128,7 +128,7 @@
     }
     r.g.setAttribute('transform', 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') scale(' + (kind === 'think' ? 0.5 + z : still ? 1.1 : 0.4 + z * 0.9).toFixed(2) + ')');
   }
-  function busy() { return A.some(function (a) { return a.state === 'working'; }) ? 2000 : 30000; }
+  function busy() { return A.some(function (a) { return a.kind === 'works'; }) ? 2000 : 30000; }
   function loop(now) { raf = 0; frame(now); if (!doc.hidden && !still && busy() === 2000) { raf = window.requestAnimationFrame(loop); } }
   function setText(e, v) { if (e.textContent !== v) { e.textContent = v; } }
   function setAttr(e, k, v) { if (e.getAttribute(k) !== v) { e.setAttribute(k, v); } }
@@ -159,9 +159,28 @@
     more = A.length - show.length + extra;
     return show.sort(function (a, b) { return ps.indexOf(a.project) - ps.indexOf(b.project); });
   }
+  // The rows of "Works" are the server's (first answer, no script needed); the answer adds what the server has not: the step the agent does, in the row's second line, and the strip of its steps under it
+  // (one mark for each step of the answer, the last one bright; none where there are no steps, and the row says what the server said).
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function rows() {
+    var hm = g('hm'), by = {};
+    if (!hm) { return; }
+    A.forEach(function (a) { by[a.href] = a; });
+    Array.prototype.forEach.call(hm.querySelectorAll('.hrun a.row'), function (el) {
+      var a = by[el.getAttribute('href')], w = el.querySelector('.w'), line = el.querySelector('.w small'), st = el.querySelector('.strip'), c = a && a.kind === 'works' && a.steps ? Math.min(a.steps.length, 12) : 0, s;
+      if (!w || !line) { return; }
+      s = a && a.kind === 'works' ? step(a) : '';
+      if (s) { setText(line, cap(s)); }
+      if (!c) { if (st) { w.removeChild(st); } return; }
+      if (!st) { st = doc.createElement('span'); st.className = 'strip'; st.setAttribute('aria-hidden', 'true'); w.appendChild(st); }
+      while (st.children.length > c) { st.removeChild(st.children[st.children.length - 1]); }
+      while (st.children.length < c) { st.appendChild(doc.createElement('i')); }
+    });
+  }
   function render(m) {
     A = (m && m.agents) || []; extra = (m && m.more) || 0; lastOk = Date.now();
     root.hidden = !A.length;
+    rows();
     if (!A.length) { return; }
     var map = wide() || mode === 'map', show = pick(), hm = g('hm');
     if (hm) { hm.setAttribute('data-mode', map ? 'map' : 'list'); }

@@ -29,6 +29,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self.send_page('broken', self.variant(), 404)
         if re.fullmatch(r'/projects/[^/]+/[^/]+/[^/]+', p):
             return self.send_page('agent', self.variant())
+        if p == '/api/state/live':
+            v = self.variant()
+            try: data = open(os.path.join(root, 'live-' + v.split('-')[-1] + '.json'), 'rb').read()
+            except OSError:
+                self.send_error(404); return
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(data); return
         if p.startswith('/api/') or p.startswith('/session'):
             self.send_response(404); self.end_headers(); return
         return super().do_GET()
