@@ -46,7 +46,7 @@ func v3Source(execs []Execution, mut func(*Session)) *fakeSource {
 
 func v3Page(t *testing.T, src Source) string {
 	t.Helper()
-	code, body, _ := v2Get(t, v2Handler(src), "/session/opencode/"+v3Sess)
+	code, body, _ := v2Get(t, v2Handler(src), "/session/opencode/"+v3Sess+"/details")
 	if code != 200 {
 		t.Fatalf("GET session page = %d", code)
 	}
@@ -297,7 +297,7 @@ func TestV3S2PlantedSecretsNeverReachHTMLOrJSON(t *testing.T) {
 	execs[0].Agent = "a-" + plantedAKIA
 	src := v3Source(execs, func(s *Session) { s.Title = "t " + plantedAnt; s.Root = "/srv/" + plantedAKIA + "/repo" })
 	h := v2Handler(src)
-	_, html, _ := v2Get(t, h, "/session/opencode/"+v3Sess)
+	_, html, _ := v2Get(t, h, "/session/opencode/"+v3Sess+"/details")
 	_, js, _ := v2Get(t, h, "/api/state/session/opencode/"+v3Sess)
 	for _, s := range s4Planted {
 		if strings.Contains(html, s) {
@@ -394,7 +394,7 @@ func TestV3S2ChartFillsKeepThreeToOneInBothThemes(t *testing.T) {
 // ---- diff stat bars --------------------------------------------------------------------------------------------
 
 func TestV3S2DiffStatBarsAreZeroBased(t *testing.T) {
-	code, body, _ := v2Get(t, NewHandlerOptions(diffSource(t), nil, v2Opts()), "/session/opencode/"+sesID)
+	code, body, _ := v2Get(t, NewHandlerOptions(diffSource(t), nil, v2Opts()), "/session/opencode/"+sesID+"/details")
 	if code != 200 {
 		t.Fatalf("GET = %d", code)
 	}

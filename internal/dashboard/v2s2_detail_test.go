@@ -373,7 +373,7 @@ func TestV2S2DetailModelCarriesTheReportOfTheCurrentExecutionAndNoClock(t *testi
 		}
 	}
 	// the page and the model carry the same signature
-	_, page := s2Page(t, s2Source(s2Liveness()["noprogress"], &PermissionSummary{Count: 1}), "/session/opencode/ses_demo0001")
+	_, page := s2Page(t, s2Source(s2Liveness()["noprogress"], &PermissionSummary{Count: 1}), "/session/opencode/ses_demo0001/details")
 	if !strings.Contains(page, `data-sig="`+m.Sig+`"`) {
 		t.Errorf("the page does not carry the signature of the model %q", m.Sig)
 	}
@@ -514,7 +514,7 @@ func TestV2S2ManyShortLinesAreDegradedNotAnError(t *testing.T) {
 	}
 	src := s2Source(s2Liveness()["healthy"], nil)
 	src.workDiff = DiffResult{Files: files}
-	code, body := s2Page(t, src, "/session/opencode/ses_demo0001")
+	code, body := s2Page(t, src, "/session/opencode/ses_demo0001/details")
 	if code != 200 || len(body) > maxBodyBytes {
 		t.Fatalf("%d, %d bytes", code, len(body))
 	}
@@ -530,7 +530,7 @@ func TestV2S2ManyShortLinesAreDegradedNotAnError(t *testing.T) {
 		files[i].Patch = "@@ -1 +1 @@\n" + big.String()
 	}
 	src.workDiff = DiffResult{Files: files}
-	code, body = s2Page(t, src, "/session/opencode/ses_demo0001")
+	code, body = s2Page(t, src, "/session/opencode/ses_demo0001/details")
 	if code != 200 || len(body) > maxBodyBytes || !strings.Contains(body, patchHiddenNote) {
 		t.Errorf("an oversized patch page: %d, %d bytes", code, len(body))
 	}
@@ -629,7 +629,7 @@ func TestV2S2HostileDetailPageIsEscapedEverywhere(t *testing.T) {
 func TestV2S2ToolNameIsBoundedAndTextOnly(t *testing.T) {
 	l := s2Liveness()["tool-long"]
 	l.Tool.Name = strings.Repeat("é", 200) + "<script>"
-	body := func() string { _, b := s2Page(t, s2Source(l, nil), "/session/opencode/ses_demo0001"); return b }()
+	body := func() string { _, b := s2Page(t, s2Source(l, nil), "/session/opencode/ses_demo0001/details"); return b }()
 	if strings.Contains(body, "<script>") && strings.Count(strings.ToLower(body), "<script") != 1 {
 		t.Error("the tool name reached the page as markup")
 	}
@@ -727,7 +727,7 @@ func TestV2S2PermissionToolAndKindAreBoundedTo64Runes(t *testing.T) {
 	}
 	// and in the rendered page
 	src := s2Source(s2Liveness()["healthy"], &PermissionSummary{Count: 1, Attributed: true, Tool: long, Kind: long, PatternCount: 1, Digest: digest64})
-	_, body := s2Page(t, src, "/session/opencode/ses_demo0001")
+	_, body := s2Page(t, src, "/session/opencode/ses_demo0001/details")
 	if strings.Contains(body, strings.Repeat("é", 65)) || strings.Count(body, strings.Repeat("é", 64)+"…") != 2 {
 		t.Error("the page does not show the bounded tool and kind")
 	}

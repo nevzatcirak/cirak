@@ -29,7 +29,7 @@ func getBody(t *testing.T, h http.Handler, target string) (int, string, http.Hea
 func TestV3TopBarShowsTheTokenBadgeWhenDueAndTheInstanceIsARowOfSettings(t *testing.T) {
 	src := newS3Src()
 	h := s3Handler(src, "bridge-a")
-	for _, target := range []string{"/", "/session/opencode/ses_demo0001", "/executions", "/catalog", "/audit", "/health"} {
+	for _, target := range []string{"/", "/session/opencode/ses_demo0001/details", "/executions", "/catalog", "/audit", "/health"} {
 		code, body, _ := getBody(t, h, target)
 		if code != 200 && code != 404 {
 			t.Fatalf("%s = %d", target, code)

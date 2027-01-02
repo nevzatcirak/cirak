@@ -52,6 +52,8 @@ type agentPageView struct {
 	WorkspaceHref   string
 	// Live says the page carries the agent's own live map (its main view, not the Changes tab), which the script fills and shows.
 	Live bool
+	// DetailsHref (ONE-AGENT-2) is the session page an OpenCode agent keeps under "Technical details"; "" for a project agent.
+	DetailsHref string
 	// Branch (V6-2) is the agent's branch when it is a plain word; "" otherwise.
 	Branch string
 }
@@ -66,8 +68,11 @@ func (v *agentPageView) Story() *agentStory {
 
 // liveToolName is how a tool of the live answer is written for a person.
 func liveToolName(tool string) string {
-	if tool == "claudecode" { // the only tool the live answer names today (LIVE-1); another is not written until it is known
+	switch tool {
+	case "claudecode":
 		return "Claude Code"
+	case liveToolOpenCode:
+		return "OpenCode"
 	}
 	return ""
 }

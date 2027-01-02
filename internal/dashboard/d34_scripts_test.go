@@ -180,7 +180,7 @@ func TestD34CSPOnPagesAndScripts(t *testing.T) {
 		}
 	}
 	h := NewHandlerOptions(&fakeSource{rows: v2Rows()}, nil, Options{Audit: NewAuditRing()})
-	targets := []string{"/", "/audit", "/executions", "/catalog", "/health", "/session/opencode/ses_demo0001", "/nope"}
+	targets := []string{"/", "/audit", "/executions", "/catalog", "/health", "/session/opencode/ses_demo0001/details", "/nope"}
 	for _, n := range allScripts {
 		targets = append(targets, "/"+n)
 	}

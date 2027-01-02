@@ -20,7 +20,7 @@ func spacingDetail(t *testing.T) string {
 		return "", false
 	}
 	code, body, _ := v2Get(t, NewHandlerOptions(s2Source(nil, nil), nil, Options{Now: func() time.Time { return v2Now }, CodeLink: link}),
-		"/session/opencode/ses_demo0001")
+		"/session/opencode/ses_demo0001/details")
 	if code != 200 {
 		t.Fatalf("status %d", code)
 	}

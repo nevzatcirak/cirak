@@ -81,7 +81,7 @@ func TestTheEmptyExecutionsLineOfAClaudeSessionExplainsItself(t *testing.T) {
 			t.Errorf("the Claude detail page lacks %q", want)
 		}
 	}
-	_, oc := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC)
+	_, oc := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC+"/details")
 	if !strings.Contains(oc, "No executions recorded by this Bridge process.") || strings.Contains(oc, "run in a terminal") {
 		t.Errorf("the OpenCode detail page changed")
 	}

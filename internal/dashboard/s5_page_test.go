@@ -67,7 +67,7 @@ var s5LinkRe = regexp.MustCompile(`<a class="btn btn--primary nowrap" href="([^"
 
 func TestS5TheLinkIsOnlyForAListedSessionsOwnRoot(t *testing.T) {
 	var calls s5Calls
-	code, body := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC)
+	code, body := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC+"/details")
 	m := s5LinkRe.FindStringSubmatch(body)
 	if code != 200 || m == nil || m[1] != "https://code.example.test/?folder=/srv/proj" {
 		t.Fatalf("listed session: %d link %v", code, m)
@@ -77,7 +77,7 @@ func TestS5TheLinkIsOnlyForAListedSessionsOwnRoot(t *testing.T) {
 	}
 	// a session the detail route answers but the list does not contain: no link and no command, although its root is admitted
 	calls = s5Calls{}
-	code, body = s5Page(t, s5Source(), calls.link, "/session/opencode/ses_unlisted")
+	code, body = s5Page(t, s5Source(), calls.link, "/session/opencode/ses_unlisted"+"/details")
 	if code != 200 || s5LinkRe.MatchString(body) || strings.Contains(body, "Terminal commands") || len(calls.root) != 0 {
 		t.Fatalf("an unlisted session got a link or commands: %d calls %v", code, calls.root)
 	}
@@ -85,17 +85,17 @@ func TestS5TheLinkIsOnlyForAListedSessionsOwnRoot(t *testing.T) {
 	failing := s5Source()
 	failing.rowsErr = errors.New("native down")
 	calls = s5Calls{}
-	code, body = s5Page(t, failing, calls.link, "/session/opencode/"+s5OC)
+	code, body = s5Page(t, failing, calls.link, "/session/opencode/"+s5OC+"/details")
 	if code != 200 || s5LinkRe.MatchString(body) || strings.Contains(body, "Terminal commands") {
 		t.Fatalf("a failing list: %d", code)
 	}
 	// not configured: nothing
-	code, body = s5Page(t, s5Source(), nil, "/session/opencode/"+s5OC)
+	code, body = s5Page(t, s5Source(), nil, "/session/opencode/"+s5OC+"/details")
 	if code != 200 || strings.Contains(body, "VS Code") || strings.Contains(body, "Terminal commands") {
 		t.Fatalf("an unconfigured link: %d", code)
 	}
 	// a link the builder refuses is not shown
-	code, body = s5Page(t, s5Source(), func([]string, string) (string, bool) { return "", false }, "/session/opencode/"+s5OC)
+	code, body = s5Page(t, s5Source(), func([]string, string) (string, bool) { return "", false }, "/session/opencode/"+s5OC+"/details")
 	if code != 200 || s5LinkRe.MatchString(body) {
 		t.Fatalf("a refused link was shown: %d", code)
 	}
@@ -106,7 +106,7 @@ func TestS5NothingFromTheRequestReachesTheLink(t *testing.T) {
 	var calls s5Calls
 	h := NewHandlerOptions(s5Source(), nil, Options{Now: func() time.Time { return v2Now }, CodeLink: calls.link})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/session/opencode/"+s5OC+"?folder=/etc&root=/etc&path=/etc&archived=1", nil)
+	req := httptest.NewRequest("GET", "/session/opencode/"+s5OC+"/details?folder=/etc&root=/etc&path=/etc&archived=1", nil)
 	req.Host = "evil.example"
 	req.Header.Set("X-Forwarded-Host", "evil.example")
 	req.Header.Set("X-Cirak-Operator", "/etc")
@@ -122,7 +122,7 @@ func TestS5NothingFromTheRequestReachesTheLink(t *testing.T) {
 
 func TestS5TerminalCommandsComeOnlyFromAStrictID(t *testing.T) {
 	var calls s5Calls
-	_, oc := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC)
+	_, oc := s5Page(t, s5Source(), calls.link, "/session/opencode/"+s5OC+"/details")
 	if !strings.Contains(oc, "<code>opencode attach &lt;harness.opencode.url&gt; --session "+s5OC+"</code>") || !strings.Contains(oc, "UNVERIFIED") {
 		t.Errorf("the OpenCode line or its UNVERIFIED label is missing")
 	}
@@ -144,7 +144,7 @@ func TestS5TerminalCommandsComeOnlyFromAStrictID(t *testing.T) {
 		t.Errorf("an OpenCode command on a Claude session")
 	}
 	// IDs that match the route pattern but not the strict one: no command line at all
-	for _, target := range []string{"/session/opencode/ses_odd-id", "/session/claudecode/4E59C1BD-4333-4A71-875D-CBA9301BD4A9"} {
+	for _, target := range []string{"/session/opencode/ses_odd-id/details", "/session/claudecode/4E59C1BD-4333-4A71-875D-CBA9301BD4A9"} {
 		code, body := s5Page(t, s5Source(), calls.link, target)
 		if code != 200 || strings.Contains(body, "claude --resume") || strings.Contains(body, "opencode attach") {
 			t.Errorf("%s: a command was built from an ID outside the strict pattern (%d)", target, code)

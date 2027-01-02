@@ -375,7 +375,7 @@ func TestPagesCarryThePollingHooks(t *testing.T) {
 	if !strings.Contains(list, `data-poll="list"`) || !strings.Contains(list, `id="live"`) {
 		t.Errorf("list page lacks its polling hooks")
 	}
-	_, detail, _ := fetch(h, "/session/opencode/"+sesID)
+	_, detail, _ := fetch(h, "/session/opencode/"+sesID+"/details")
 	if !strings.Contains(detail, `data-poll="detail" data-harness="opencode" data-session="`+sesID+`"`) {
 		t.Errorf("detail page lacks its polling hooks")
 	}
@@ -405,7 +405,7 @@ func TestPageOverTheBoundAfterEscapingIsDegradedNotAnError(t *testing.T) {
 	src.workDiff = DiffResult{Files: files}
 	src.turnDiffs[turnX] = src.workDiff
 	h := NewHandler(src, nil)
-	for _, target := range []string{"/session/opencode/" + sesID, "/session/opencode/" + sesID + "/turn/" + turnX} {
+	for _, target := range []string{"/session/opencode/" + sesID + "/details", "/session/opencode/" + sesID + "/turn/" + turnX} {
 		code, body, hdr := fetch(h, target)
 		if code != http.StatusOK || len(body) > maxBodyBytes {
 			t.Fatalf("%s = %d (%d bytes)", target, code, len(body))
@@ -425,7 +425,7 @@ func TestPageOverTheBoundAfterEscapingIsDegradedNotAnError(t *testing.T) {
 	}
 	// Content that does not expand is untouched: no note, every patch shown.
 	src2 := diffSource(t)
-	_, body, _ := fetch(NewHandler(src2, nil), "/session/opencode/"+sesID)
+	_, body, _ := fetch(NewHandler(src2, nil), "/session/opencode/"+sesID+"/details")
 	if strings.Contains(body, patchHiddenNote) {
 		t.Error("a normal page was degraded")
 	}
@@ -455,7 +455,7 @@ func TestPageDegradesToNoPatchesBeforeFailing(t *testing.T) {
 // Review #243 P3-3: the turn list of the detail page pins each label (a not-computed
 // turn is never rendered as "no changes").
 func TestDetailTurnListLabelsArePinned(t *testing.T) {
-	_, body, _ := fetch(NewHandler(diffSource(t), nil), "/session/opencode/"+sesID)
+	_, body, _ := fetch(NewHandler(diffSource(t), nil), "/session/opencode/"+sesID+"/details")
 	row := func(id string) string {
 		m := regexp.MustCompile(`<tr><td>(?:<a[^>]*>)?` + regexp.QuoteMeta(id) + `(?:</a>)?</td><td>[^<]*</td><td>([^<]*)</td></tr>`).FindStringSubmatch(body)
 		if m == nil {

@@ -1091,5 +1091,6 @@
  "part.cut": "{0} 4 KiB'ta kesildi.",
  "part.nocut": "Kesilecek boşluk ya da satır sonu yok; bu yüzden hiçbiri gösterilmiyor.",
  "part.none": "{0} kaydedilmemiş: Bridge'in geçmiş deposunda bu araç çağrısı için yok.",
- "part.tool": "araç"
+ "part.tool": "araç",
+ "as.details": "Oturumun kendi sayfası"
 }

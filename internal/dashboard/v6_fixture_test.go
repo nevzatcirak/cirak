@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +39,7 @@ func TestV6FixtureWrite(t *testing.T) {
 		m.Rows[0].Workspaces[0].Agents = append(m.Rows[0].Workspaces[0].Agents, ProjectAgentRow{Name: n, Directory: "/work/" + n, Title: "Mend the " + n + " tests", Running: true, RunStarted: v6Clock.Add(-6 * time.Minute), LastRun: v6Clock})
 	}
 	m.Rows[0].Workspaces[0].ID = fit2WS
-	pages := map[string]string{"home": "/", "projects": "/projects", "project": "/projects/web", "agent": "/projects/web/main/shannon", "history": "/history", "settings": "/settings", "broken": "/projects/web/main/nobody"}
+	pages := map[string]string{"home": "/", "projects": "/projects", "project": "/projects/web", "agent": "/projects/web/main/shannon", "history": "/history", "settings": "/settings", "broken": "/projects/web/main/nobody", "oc-works": "/session/opencode/ses_a", "oc-sleeps": "/session/opencode/ses_z"}
 	asset := regexp.MustCompile(`(?:href|src)="(/[^"#?]+\.(?:css|js|svg|woff2|png))"`)
 	fetched := map[string]bool{}
 	rows := []Session{
@@ -60,7 +61,15 @@ func TestV6FixtureWrite(t *testing.T) {
 					tm.Runs[ri].Items[i].Seq = int64(i + 1)
 				}
 			}
-			src = &trSource{fakeSource: &fakeSource{rows: rows}, model: tm}
+			// ONE-AGENT-2: two OpenCode agents with a page of their own, one that works and one that sleeps
+			oc := ocAgentFixture()
+			rows = append(rows, Session{Harness: "opencode", ID: "ses_z", Title: "Tidy the logs", Root: "/srv/a/one", State: "idle", LastActivity: v6Clock.Add(-72 * time.Hour)})
+			fs := &fakeSource{rows: rows, details: map[string]SessionDetail{}}
+			for _, r := range rows {
+				fs.details[r.Harness+"/"+r.ID] = SessionDetail{Session: r}
+			}
+			oc.tl["ses_a"], oc.tl["ses_z"] = oc.tl["ses_w"], oc.tl["ses_s"]
+			src = &v6OpenCodeTimeline{trSource: &trSource{fakeSource: fs, model: tm}, tl: oc.tl}
 		} else {
 			o.Projects, o.History = quietPages{}, &fakeHistory{}
 		}
@@ -186,4 +195,14 @@ func v6MadeUpSteps(t *testing.T, raw []byte) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// v6OpenCodeTimeline gives the OpenCode agents of the fixture the steps the fixture's Bridge does not have.
+type v6OpenCodeTimeline struct {
+	*trSource
+	tl map[string]Timeline
+}
+
+func (s *v6OpenCodeTimeline) SessionTimeline(ctx context.Context, harness, id string, p TimelinePage) (Timeline, error) {
+	return s.tl[id], nil
 }

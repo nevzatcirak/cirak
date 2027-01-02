@@ -159,7 +159,7 @@ func TestTheConsoleDetailShowsTheHolderVerdict(t *testing.T) {
 	}
 	// an OpenCode session and a source without the capability show no verdict
 	_, h := claudeHolderRig("none")
-	if _, body, _ := v2Get(t, h, "/session/opencode/ses_aaa"); strings.Contains(body, `id="h-holder"`) {
+	if _, body, _ := v2Get(t, h, "/session/opencode/ses_aaa"+"/details"); strings.Contains(body, `id="h-holder"`) {
 		t.Error("an OpenCode session shows a holder verdict")
 	}
 	claude := Session{Harness: "claudecode", ID: holderUUID, Root: "/srv/demo/work/site", State: "idle"}

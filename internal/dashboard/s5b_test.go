@@ -128,7 +128,7 @@ func TestListShowsTheLifecycleRootAndArchivedRows(t *testing.T) {
 // The detail page shows the label too.
 func TestDetailShowsTheLifecycleRoot(t *testing.T) {
 	h := dashboard.NewHandlerOptions(&flagSource{}, nil, dashboard.Options{})
-	_, body := get(t, h, "/session/opencode/ses_a")
+	_, body := get(t, h, "/session/opencode/ses_a"+"/details")
 	if !strings.Contains(body, "Lifecycle root") || !strings.Contains(body, "<code>/srv/life</code>") {
 		t.Fatalf("%s", body)
 	}
