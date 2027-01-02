@@ -128,14 +128,14 @@ func TestTheStateFunctionHasFourStatesAndTheUnknownOneIsNotAGuess(t *testing.T) 
 
 func TestSessionsWithoutAProjectAndClaudeSessionsInATerminalHaveARow(t *testing.T) {
 	src := &fakeSource{rows: []Session{
-		{Harness: "opencode", ID: "ses_a", Title: "Fix the build", Root: "/srv/a/one", State: "running", LastActivity: v6Clock},
-		{Harness: "claudecode", ID: "abcd", Title: "Write the docs", Root: "/srv/a/two", State: "running", LastActivity: v6Clock},
+		{Harness: "opencode", ID: "ses_a", Title: "Fix the build", Root: "", State: "running", LastActivity: v6Clock},
+		{Harness: "claudecode", ID: "abcd", Title: "Write the docs", Root: "", State: "running", LastActivity: v6Clock},
 		{Harness: "opencode", ID: "ses_bad", Title: "Broke it", Root: "/srv/a/four", State: "unknown", LastActivity: v6Clock.Add(-time.Hour)},
 		{Harness: "opencode", ID: "ses_w", Title: "Needs a yes", Root: "/srv/a/five", State: "waiting_for_permission", LastActivity: v6Clock},
 		{Harness: "opencode", ID: "ses_old", Title: "Old one", Root: "/srv/a/three", State: "idle", LastActivity: v6Clock.Add(-72 * time.Hour)},
 	}}
 	b := v6Home(t, src, v6Model())
-	for _, want := range []string{"no project", "in a terminal", `<span class="face" aria-hidden="true">O</span>`, `<span class="face" aria-hidden="true">C</span>`, "Fix the build", "Write the docs"} {
+	for _, want := range []string{"no project", "in a terminal", `<span class="face"><img src="/faces/`, "Fix the build", "Write the docs"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("Home lacks %q", want)
 		}

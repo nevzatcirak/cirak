@@ -33,6 +33,7 @@ class E {
 }
 const ids = {};
 for (const id of ['live', 'live-svg', 'live-words', 'live-vm', 'live-vl', 'live-map', 'live-now', 'live-nowh', 'live-feed', 'live-latest', 'live-age', 'live-more']) { ids[id] = new E(id === 'live-svg' ? 'svg' : 'x'); }
+ids['stale'] = new E('p'); ids['stale'].hidden = true; // the core's banner of a request that failed
 const oldList = new E('section'); ids['h-working'] = new E('h2'); oldList.appendChild(ids['h-working']);
 ids['live-words'].textContent = JSON.stringify(cfg.words); ids['live'].hidden = true;
 const rowEls = (cfg.rows || []).map(r => { const a = new E('a'); a.setAttribute('href', r.href); a.className = 'row run'; const w = new E('span'); w.className = 'w'; const sm = new E('small'); sm.textContent = r.line; w.appendChild(sm); a.appendChild(w); return a; });
@@ -67,6 +68,7 @@ const results = [];
 for (const step of cfg.steps) {
   if (step.render !== undefined) { polls[polls.length - 1].render(step.render); }
   if (step.click) { for (const f of ids[step.click].ls.click || []) f({}); }
+  if (step.failed !== undefined) { ids['stale'].hidden = !step.failed; }
   if (step.advance) { nowMs += step.advance; }
   if (step.timer) { const t = timers.shift(); if (t) t.f(); }
   if (step.frame !== undefined) { const f = rafs.shift(); if (f) f(step.frame); }
@@ -359,8 +361,8 @@ func TestEachShapeMovesInTheDirectionOfTheDesign(t *testing.T) {
 
 func TestAFailedRequestKeepsThePictureAndSaysInWordsHowOldItIs(t *testing.T) {
 	m := liveModel(mapAgent("api", "hopper", "working", mapLiveRead))
-	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": m}, map[string]any{"advance": 5000, "timer": true}, map[string]any{"advance": 9000, "timer": true}, map[string]any{"render": m}}})
-	if !r[1].AgeHidden || r[2].AgeHidden || !strings.Contains(r[2].AgeText, "Showing what was true ago:12:00:00; the last refresh failed") || len(r[2].Links) != 1 {
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": m}, map[string]any{"advance": 5000, "timer": true}, map[string]any{"advance": 9000, "failed": true, "timer": true}, map[string]any{"render": m, "failed": false}}})
+	if !r[1].AgeHidden || r[2].AgeHidden || !strings.Contains(r[2].AgeText, "Showing what was true ago:12:00:05; the last refresh failed") || len(r[2].Links) != 1 {
 		t.Errorf("fresh %v, old %v %q, the picture stays %d", r[1].AgeHidden, r[2].AgeHidden, r[2].AgeText, len(r[2].Links))
 	}
 	if !r[3].AgeHidden {
