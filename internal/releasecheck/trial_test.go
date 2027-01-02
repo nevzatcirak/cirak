@@ -144,7 +144,7 @@ func inputsStepOf(t *testing.T) string {
 func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 	script := inputsStepOf(t)
 	hex := strings.Repeat("a", 64)
-	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKER_BASE": "debian@sha256:" + hex, "GO_VERSION": "go1.27.5", "GO_SHA256": hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
+	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKER_BASE": "debian@sha256:" + hex, "GO_VERSION": "go1.27.5", "GO_SHA256": hex, "GO_IMAGE": "golang@sha256:" + hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
 	run := func(over map[string]string) error {
 		cmd := exec.Command("bash", "-c", script)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -167,6 +167,8 @@ func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 		"a go version with a command":          {"GO_VERSION": "go1.27.5;rm"},
 		"a go version of two lines":            {"GO_VERSION": "go1.27.5\ngo1.27.6"},
 		"a go sum that is short":               {"GO_SHA256": "abc"},
+		"a go image that is a tag":             {"GO_IMAGE": "golang:1.27"},
+		"a go image of two lines":              {"GO_IMAGE": "golang@sha256:" + hex + "\n--privileged"},
 		"a go sum in upper case":               {"GO_SHA256": strings.ToUpper(hex)},
 		"a go sum of two lines":                {"GO_SHA256": hex + "\n" + hex},
 		"an image of two lines":                {"REGISTRY_IMAGE": "x@sha256:" + hex + "\nalpine@sha256:" + hex},
@@ -202,25 +204,25 @@ func TestTheTrialReadsTheTokenWhereTheComposeFilesKeepIt(t *testing.T) {
 	if strings.Contains(src, "/etc/cirak/token") || !strings.Contains(src, "/etc/cirak-token/token") {
 		t.Error("the trial reads the connector token from the configuration volume's path")
 	}
-	if !strings.Contains(src, `"$TRIAL/ctx/skel/token"`) {
-		t.Error("the trial's image skeleton lacks the token's directory the Containerfile copies")
+	if strings.Contains(src, "skel") { // TRIAL-FIX-5: the Containerfile makes its folders itself; the trial's `fetch` stage is only the binary
+		t.Error("the trial still carries an image skeleton of folders")
 	}
 }
 
-// FIX-2672 (D204): the console and the Bridge have a certificate each. The trial pins the console (localhost:8444) with the console's and the connector's endpoint (10.30.0.2:8443) with the Bridge's, and
+// FIX-2672 (D204): the console and the Bridge have a certificate each. The trial pins the console (localhost, port 443: its gate takes a Host with no port) with the console's and the connector's endpoint (10.30.0.2:8443) with the Bridge's, and
 // never reads the old shared path.
 func TestTheTrialPinsTheConsoleAndTheBridgeEachByItsOwnCertificate(t *testing.T) {
 	src := read(t, trialText)
 	if strings.Contains(src, "/etc/cirak/tls.crt") {
 		t.Error("the trial reads the old shared certificate path /etc/cirak/tls.crt")
 	}
-	for _, want := range []string{`"$(c ps -q cirak-console)":/etc/cirak/console-tls.crt`, `"$(c ps -q cirak)":/etc/cirak-token/tls.crt`, `--cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1`, `openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey`} {
+	for _, want := range []string{`"$(c ps -q cirak-console)":/etc/cirak/console-tls.crt`, `"$(c ps -q cirak)":/etc/cirak-token/tls.crt`, `--cacert "$TRIAL/console-tls.crt" --resolve localhost:443:127.0.0.1`, `openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial lacks %q", want)
 		}
 	}
 	for _, l := range strings.Split(src, "\n") {
-		if strings.Contains(l, "localhost:8444") && strings.Contains(l, "--cacert") && !strings.Contains(l, "console-tls.crt") {
+		if strings.Contains(l, "localhost:443") && strings.Contains(l, "--cacert") && !strings.Contains(l, "console-tls.crt") {
 			t.Errorf("the console is pinned with another certificate: %s", l)
 		}
 		if strings.Contains(l, "openssl x509") && !strings.Contains(l, "bridge-tls.crt") {
@@ -238,7 +240,7 @@ func TestTheTrialBuildsTheWorkerImageAndUpgradesWithTheScript(t *testing.T) {
 		`--workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE"`,
 		`first-install.sh --yes --dir "$TRIAL/way" upgrade --image "$two" --parts-release "$PARTS_RELEASE"`,
 		`printf '%s\n' "bash first-install.sh upgrade --image NEW@sha256:..." >> "$TRIAL/hand-upgrade"`, // exactly one line is the person's whole upgrade
-		`grep -q '^CIRAK_APPS=.*/apps-v' .env`, `grep -v '"apps_dir"'`,
+		`grep -q '^CIRAK_APPS=.*/apps-v' .env`, `grep -v -e '"apps_dir"' -e '"command": ".*/apps.*/bin/claude"'`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial text lacks %q", want)

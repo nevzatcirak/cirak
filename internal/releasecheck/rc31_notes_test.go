@@ -64,7 +64,7 @@ func TestTheRc31PartSaysEachThingAPersonWillFind(t *testing.T) {
 	}
 	src := read(t, releaseNotes)
 	if !strings.Contains(src, "## v0.1.0-rc.30 (released 31 December)") || !strings.Contains(src, "## v0.1.0-rc.31 (released 31 December)") || strings.Count(src, "(not cut yet") != 1 {
-		t.Error("rc.30 and rc.31 are released (rc.31 is tagged at 477fbe60) and only rc.32 is not cut yet")
+		t.Error("rc.30 and rc.31 are released (rc.31 is tagged at 477fbe60) and only one part is not cut yet")
 	}
 	// NOTES-31d (#3039, E's read #3033): the four wordings that did not match the page or the scripts
 	part = rc31Part(t)

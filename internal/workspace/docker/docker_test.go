@@ -33,6 +33,7 @@ const (
 // ---- a fake file system ---------------------------------------------------------------------------------------------------------------------------------------
 
 type fakeFS struct {
+	proof       *FileInfo         // D256: what the host says of the file the container's user made to prove a stated uid map (nil: there is none)
 	written     map[string][]byte // D133: what WriteFile was given, by path
 	files       map[string]FileInfo
 	free        uint64
@@ -88,6 +89,12 @@ func (f *fakeFS) socket(path string, owner uint32) {
 	}
 }
 func (f *fakeFS) Lstat(p string) (FileInfo, error) {
+	if strings.Contains(p, "/work/.cirak-uid-proof-") {
+		if f.proof == nil {
+			return FileInfo{}, os.ErrNotExist
+		}
+		return *f.proof, nil
+	}
 	if e, ok := f.lstatErr[p]; ok {
 		return FileInfo{}, e
 	}
@@ -591,7 +598,7 @@ func TestCreateRefusesADaemonThatIsNotRootlessAndAnImageThatCannotRun(t *testing
 		x := newRig(t, nil)
 		x.d.ImageUser = u
 		_, err := x.p.Create(ctx, spec)
-		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImage)
+		wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImageRoot)
 		if x.d.Count("POST", "/containers/create") != 0 {
 			t.Errorf("user %q: a container was created", u)
 		}

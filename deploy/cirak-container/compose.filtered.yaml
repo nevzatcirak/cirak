@@ -168,8 +168,10 @@ services:
       - cirak-config:/etc/cirak:ro
       - cirak-console-state:/var/lib/cirak-console
       - cirak-console-run:/run/cirak-console
+    # TRIAL-FIX-5 (#3113): the console's gate takes a Host with NO port (console.hosts are names: a Host that holds a colon is refused, reason "host"), and a browser sends the port unless it is 443. So the
+    # loopback port of the host is 443 by default, and the address to open is https://localhost; another port works only behind a proxy of yours that sends Host: localhost.
     ports:
-      - "127.0.0.1:${CIRAK_CONSOLE_PORT:-8444}:8444"
+      - "127.0.0.1:${CIRAK_CONSOLE_PORT:-443}:8444"
     tmpfs:
       - /tmp
     networks:

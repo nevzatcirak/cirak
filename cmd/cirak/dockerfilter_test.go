@@ -234,3 +234,40 @@ func TestConfigCheckSaysWhatVolumeModeIs(t *testing.T) {
 		}
 	}
 }
+
+// TRIAL-FIX-9: the filter's uid (the owner of its socket) is what the state folders' search entry names, in the filtered bind mode only.
+func TestTheFilterUIDIsTheOwnerOfItsSocketInTheFilteredBindModeOnly(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "f.sock")
+	d := workspaceDeps{fs: filterFS{FS: docker.OSFS(), sock: sock}, peer: func(net.Conn) (uint32, error) { return 1007, nil }}
+	s := workspace.Settings{Provider: "docker", DockerHost: "unix://" + sock, DockerMode: workspace.DockerModeFiltered, DockerDaemonUID: 1005}
+	if got := filterUIDOf(d, s, 1000); got != 1007 {
+		t.Errorf("filtered bind mode: %d, want 1007", got)
+	}
+	v := s
+	v.DockerStateVolume = "cirak-state"
+	r := s
+	r.DockerMode = workspace.DockerModeRootless
+	for name, x := range map[string]workspace.Settings{"volume mode": v, "the rootless mode": r} {
+		if got := filterUIDOf(d, x, 1000); got != 0 {
+			t.Errorf("%s: %d, want 0 (nothing else looks at the tree)", name, got)
+		}
+	}
+	bad := workspace.Settings{Provider: "docker", DockerHost: "unix://" + filepath.Join(t.TempDir(), "none.sock"), DockerMode: workspace.DockerModeFiltered, DockerDaemonUID: 1005}
+	if got := filterUIDOf(d, bad, 1000); got != 0 {
+		t.Errorf("a socket that is not there: %d", got)
+	}
+}
+
+// the runtime hands the filter's uid to the provider that pins the folders, and to the overlay store's check of the state directory (a pin on the text: the runtime needs a daemon to run)
+func TestTheRuntimeGivesTheFiltersUIDToTheProviderAndTheStateDirectoryCheck(t *testing.T) {
+	b, err := os.ReadFile("workspaceruntime.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, want := range []string{"filterUID := filterUIDOf(d, s, uint32(uid))", "pinnedStateDirCheck(daemon, filterUID)", "FilterUID: filterUID,"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("workspaceruntime.go lacks %q", want)
+		}
+	}
+}

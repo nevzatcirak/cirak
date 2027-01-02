@@ -7,10 +7,10 @@
 #
 # The parts of Cirak (DOCKER-8-2, D240): `cirak` reads them from ${CIRAK_APPS}, a directory OUTSIDE ${CIRAK_DATA} (the Bridge refuses one inside the state tree), mounted read-only at its own path;
 # the init writes workspace.apps_dir and the filter admits that one path, read-only. Without them a workspace can start but cannot be removed, exported or published from. Make it with
-# `cirak workspace apps build --out ${CIRAK_APPS} --without-claude --from-release TAG`: the first-install script does it for you.
+# `cirak workspace apps build --out ${CIRAK_APPS} --without-claude --from-release TAG` (or `--claude YOURFILE` with your own copy of Claude Code, and then CIRAK_CLAUDE_VERSION is its version): the first-install script does it for you.
 #
 # Before the first `up`: (a) make your templates file (it names the images, which only you choose) and set CIRAK_WORKSPACES_FILE to its path on the host; (b) make the state tree
-# ${CIRAK_DATA}: owned by uid 65532 (the Bridge), mode 0710, with an execute entry for the user your rootless daemon runs as (`setfacl -m u:<that uid>:x ${CIRAK_DATA}`); the Bridge refuses
+# ${CIRAK_DATA}: owned by uid 65532 (the Bridge), mode 0710, with an execute entry for the user your rootless daemon runs as (`setfacl -m u:<that uid>:x,u:65533:x,g::--- ${CIRAK_DATA}`, where 65533 is the filter's user, which looks at what a workspace mounts (TRIAL-FIX-9): the group entry must be empty too, the Bridge takes exactly that list); the Bridge refuses
 # a directory of another shape, and says so; (c) set CIRAK_DAEMON_UID to that uid (`id -u` of the daemon's user, never 0, 65532 or the filter's). The init does nothing when config.json is
 # already there: to add the workspace part to a Cirak that has already started, remove the volume `cirak-config` first (it holds the token, which `cirak connect` shows again afterwards).
 services:
@@ -63,6 +63,17 @@ services:
       - unix:///run/cirak-filter/docker.sock
       - --daemon-uid
       - ${CIRAK_DAEMON_UID:?set CIRAK_DAEMON_UID to the uid of the user your rootless Docker daemon runs as}
+      - --egress-proxy-image
+      - ${CIRAK_EGRESS_PROXY_IMAGE:?set CIRAK_EGRESS_PROXY_IMAGE to the image of the egress proxy, pinned by digest (name@sha256:<64 hex>; deploy/cirak-egress-proxy builds it), because every workspace reaches its model only through it}
+      - --default-template
+      - ${CIRAK_DEFAULT_TEMPLATE:-default}
+      # TRIAL-FIX-6 (#3122): the ONE version of the person's own Claude Code that is in the parts (bin/claude); empty = the Claude Code adapter stays off. Cirak holds no Claude login or token.
+      # D256 (TRIAL-FIX-8): the rootless daemon's user map as the host says it (/proc/<pid of its dockerd>/uid_map, lines joined by ;): Cirak in a container cannot read it, so the operator states it; the
+      # first workspace that starts proves it. Empty: the map is read from /proc, as on a host.
+      - --uid-map
+      - ${CIRAK_UID_MAP:-}
+      - --claude-version
+      - ${CIRAK_CLAUDE_VERSION:-}
     volumes:
       - ${CIRAK_WORKSPACES_FILE:?set CIRAK_WORKSPACES_FILE to the path of your workspaces templates file on the host}:/etc/cirak-templates/workspaces.json:ro
   cirak:

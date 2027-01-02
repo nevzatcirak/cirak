@@ -558,3 +558,17 @@ func TestTheReMakeKeepsTheRecordsOwnLimitsAndAsksForTheSwapOfTheHost(t *testing.
 		}
 	}
 }
+
+// TRIAL-FIX-10 (P3-1 of #3152): the re-made container's image that would run as root is the root word, not "missing": a person is told the right thing at the start that re-makes it.
+func TestAReplacementWhoseImageWouldRunAsRootIsTheRootWordAndNothingIsReplaced(t *testing.T) {
+	r := newWorkRig(t, "work")
+	makeItOld(t, r)
+	r.d.Mu.Lock()
+	r.d.ImageUser = "0"
+	r.d.Mu.Unlock()
+	err := r.p.Start(context.Background(), wsA)
+	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonImageRoot)
+	if ns := r.names(); len(ns) != 1 {
+		t.Errorf("containers after: %v", ns)
+	}
+}

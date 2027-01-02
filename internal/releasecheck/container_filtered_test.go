@@ -224,9 +224,18 @@ func TestTheSettingsExampleCoversTheComposeFileAndHoldsNoSecret(t *testing.T) {
 // The image has the two directories the first start and the filter need, with the owners the design says (the filter's own uid is not the Bridge's).
 func TestTheContainerfileMakesTheConfigAndTheFilterDirectoriesWithTheirOwners(t *testing.T) {
 	cf := read(t, containerFile)
-	for _, want := range []string{"mkdir /skel /skel/cirak /skel/filter /skel/config", "COPY --from=fetch --chown=65532:65532 /skel/config /etc/cirak", "COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filter"} {
+	// TRIAL-FIX-5 (#3113): the folders are MADE with install -d (a COPY --chmod never changes the folder it copies to), each with its owner and mode; the real modes are read from a built image by
+	// cmd/cirak's REAL-DOCKER test (TestRealDockerTheImageMakesItsFoldersWithTheModesTheBridgeNeeds)
+	for _, want := range []string{"install -d -m 0755 -o 65532 -g 65532 /var/lib/cirak /etc/cirak /var/lib/cirak-console", "install -d -m 0700 -o 65532 -g 65532 /run/cirak-console /etc/cirak-token", "install -d -m 0750 -o 65533 -g 65533 /run/cirak-filter"} {
 		if !strings.Contains(cf, want) {
 			t.Errorf("the Containerfile lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"/skel", "--chmod=0700", "--chmod=0750"} {
+		for _, l := range strings.Split(cf, "\n") {
+			if strings.Contains(l, bad) && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				t.Errorf("the Containerfile still copies a folder into place (%q): %s", bad, strings.TrimSpace(l))
+			}
 		}
 	}
 }
@@ -259,7 +268,7 @@ func TestTheDocsSayHowTheFirstStartGoesAndWhatOrdinaryDockerMustKnow(t *testing.
 	norm := func(p string) string { return strings.Join(strings.Fields(read(t, p)), " ") }
 	doc := norm("docs/deploy/CIRAK_CONTAINER.md")
 	for _, want := range []string{"## The first start (DOCKER-3)", "compose.filtered.yaml", ".env.example", "`cirak container-init`", "`cirak container-health`", "never printed", "ordinary Docker", "Docker Desktop",
-		"rootless", "volume mode", "docker compose exec cirak cirak connect", "The Bridge publishes no port", "cirak-console", "127.0.0.1:${CIRAK_CONSOLE_PORT:-8444}", "the image's build and its publishing are not in this repository"} {
+		"rootless", "volume mode", "docker compose exec cirak cirak connect", "The Bridge publishes no port", "cirak-console", "127.0.0.1:${CIRAK_CONSOLE_PORT:-443}", "the image's build and its publishing are not in this repository"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("CIRAK_CONTAINER.md does not say %q", want)
 		}
