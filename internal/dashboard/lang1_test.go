@@ -105,7 +105,7 @@ func TestTheNeedsOfAPersonAreSaidInTurkish(t *testing.T) {
 		t.Fatalf("needs = %d/%d", len(got), total)
 	}
 	wants := [][3]string{
-		{"Bir oturum bir izin istiyor", "\u201cFix the build\u201d hakkında. Siz yanıtlayana kadar devam etmez.", "Ne istediğine bakın"},
+		{"Bir oturum bir izin istiyor", "\u201cFix the build\u201d hakkında. Soru yanıtlanana kadar devam etmez. Reddedip çalışmayı durdurmak için Claude'a Sohbet'te söyleyin: bu çalışmayı durdur (durdurma önce soruyu reddeder).", "Ne istediğine bakın"},
 		{"Bir oturum bir soru soruyor", "\u201cx\u201d hakkında. Which branch?", "Yanıtlayın"},
 		{"Bir oturum bir soru soruyor", "\u201cQuiet one\u201d hakkında. Yanıtınızı bekliyor.", "Yanıtlayın"},
 	}

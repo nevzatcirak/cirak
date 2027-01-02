@@ -43,6 +43,9 @@ const (
 	// EnvCodeServerExecRelay (CS2-START, ADR-038 A1 CS2) is the ninth key, workspace.code_server_exec_relay: "1" lets the editor of a workspace whose template has `apps.code_server` be
 	// started on the first connection and reached through the wrapper's relay exec; "0" or unset keeps it closed. Docker provider only.
 	EnvCodeServerExecRelay = "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY"
+	// EnvOpenCodeInWorkspaces (OC-C1, ADR-038 A19 part 3) is workspace.opencode_in_workspaces: "1" lets a template with the `opencode` harness and `apps.opencode` run OpenCode in its container and be reached
+	// through the wrapper's relay exec; "0" or unset keeps it refused (workspace_opencode_not_wired, D95 item 3). Docker provider only; needs the egress proxy's image.
+	EnvOpenCodeInWorkspaces = "CIRAK_WORKSPACE_OPENCODE_IN_WORKSPACES"
 	// EnvHostMemoryMiB (LIMITS-1, ADR-022 A2 section 5.4) is workspace.host_memory_mib: the most the memory limits of the running workspaces may add up to, in MiB. Unset: three quarters of
 	// the host's memory, read at start-up. Docker provider only.
 	EnvHostMemoryMiB = "CIRAK_WORKSPACE_HOST_MEMORY_MIB"
@@ -92,6 +95,8 @@ type Settings struct {
 	KubernetesStorageClass, KubernetesRuntimeClass string
 	// CodeServerExecRelay is workspace.code_server_exec_relay (CS2): the editor is reachable. Default false.
 	CodeServerExecRelay bool
+	// OpenCodeInWorkspaces is workspace.opencode_in_workspaces (OC-C1): OpenCode runs in a workspace's container. Default false.
+	OpenCodeInWorkspaces bool
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1): zero means "not set": the Bridge then takes three quarters of the host's memory (HostMemoryDefault).
 	HostMemoryMiB int
 	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1): zero means "not set": the Bridge then takes the state directory's file system size less 10 GiB (HostDiskDefault).
@@ -252,6 +257,19 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		s.CodeServerExecRelay = true
 	default:
 		return Settings{}, errors.New("workspace.code_server_exec_relay must be 1 or 0")
+	}
+	switch env(EnvOpenCodeInWorkspaces) {
+	case "", "0":
+	case "1":
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.opencode_in_workspaces is only for workspace.provider docker")
+		}
+		if env(EnvEgressProxyImage) == "" {
+			return Settings{}, errors.New("workspace.opencode_in_workspaces needs workspace.egress_proxy_image: a workspace reaches its model only through the egress proxy (D106)")
+		}
+		s.OpenCodeInWorkspaces = true
+	default:
+		return Settings{}, errors.New("workspace.opencode_in_workspaces must be 1 or 0")
 	}
 	if v := env(EnvHostMemoryMiB); v != "" {
 		if s.Provider != "docker" {

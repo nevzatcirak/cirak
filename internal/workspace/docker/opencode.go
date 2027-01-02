@@ -178,11 +178,20 @@ func proxyEnv(b ContainerBody, id workspace.ID) ContainerBody {
 	return b
 }
 
+// openCodeProgram is the program that serves OpenCode in a workspace: the operator's own copy in the parts volume when the template has apps.opencode (OC-C1, ADR-038 A19 part 2), else `opencode` on
+// the image's PATH as before.
+func openCodeProgram(tpl workspace.Template) string {
+	if tpl.Apps.OpenCode {
+		return OpenCodePath
+	}
+	return "opencode"
+}
+
 // openCodeBody adds to the harness container what W3 gives it: the proxy as its only way out and the command that serves OpenCode on the workspace network. The command's
 // exact flags and how `opencode serve` reads the password from /run/secrets/opencode are UNVERIFIED (U2, W7): the password is never an argument or an environment variable.
-func openCodeBody(b ContainerBody, id workspace.ID) ContainerBody {
+func openCodeBody(b ContainerBody, id workspace.ID, program string) ContainerBody {
 	b = proxyEnv(b, id)
-	b.Cmd = []string{"opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"}
+	b.Cmd = []string{program, "serve", "--hostname", "0.0.0.0", "--port", "4096"}
 	b.Entrypoint = noEntrypoint() // IDLE-MAIN: an image's ENTRYPOINT would receive the command as its arguments, so `opencode` would not be the main process
 	return b
 }

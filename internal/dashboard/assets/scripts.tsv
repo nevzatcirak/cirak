@@ -1,7 +1,7 @@
 # The scripts the dashboard serves: ONE line each, sorted by file name (internal/dashboard/scripts.go reads it; the tests read it too, internal/workspace and internal/console as well).
 # Columns, tab separated: file, cap in bytes (0: no cap of its own, the script is under the 16 KiB of one script and in the D94 sum), flags (- for none): w = the script may POST (nothing else of PUT, PATCH, DELETE), s = counted in the D94 sum of 40 KiB.
 # A script file that is not on a line here is not served and fails the tests; a cap passed fails; a script without w that mentions POST fails. To add a script: add its file and ONE line here, and the constant its page template uses.
-dashboard-agent-live.js	7168	-
+dashboard-agent-live.js	12288	-
 dashboard-agents.js	4096	w
 dashboard-archived.js	4096	w
 dashboard-ask.js	2048	-

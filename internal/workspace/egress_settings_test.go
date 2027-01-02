@@ -76,3 +76,28 @@ func TestTheCodeServerExecRelayKeyIsOneOrZeroAndOnlyForDocker(t *testing.T) {
 		t.Errorf("host provider: %v", err)
 	}
 }
+
+// OC-C1 (ADR-038 A19 part 3): workspace.opencode_in_workspaces is off by default, takes 1 or 0, and 1 only with the docker provider and the egress proxy's image.
+func TestTheOpenCodeSwitchIsOffByDefaultAndNeedsDockerAndTheProxy(t *testing.T) {
+	s, err := SettingsFromEnv(dockerEnvWith(nil))
+	if err != nil || s.OpenCodeInWorkspaces {
+		t.Fatalf("default: %+v %v", s, err)
+	}
+	s, err = SettingsFromEnv(dockerEnvWith(map[string]string{EnvOpenCodeInWorkspaces: "0"}))
+	if err != nil || s.OpenCodeInWorkspaces {
+		t.Fatalf("0: %+v %v", s, err)
+	}
+	s, err = SettingsFromEnv(dockerEnvWith(map[string]string{EnvOpenCodeInWorkspaces: "1", EnvEgressProxyImage: egressDigest}))
+	if err != nil || !s.OpenCodeInWorkspaces {
+		t.Fatalf("1: %+v %v", s, err)
+	}
+	if _, err := SettingsFromEnv(dockerEnvWith(map[string]string{EnvOpenCodeInWorkspaces: "1"})); err == nil || !strings.Contains(err.Error(), "egress_proxy_image") {
+		t.Errorf("no proxy: %v", err)
+	}
+	if _, err := SettingsFromEnv(envOf(map[string]string{EnvOpenCodeInWorkspaces: "1", EnvEgressProxyImage: egressDigest})); err == nil {
+		t.Error("the host provider took it")
+	}
+	if _, err := SettingsFromEnv(dockerEnvWith(map[string]string{EnvOpenCodeInWorkspaces: "yes", EnvEgressProxyImage: egressDigest})); err == nil || !strings.Contains(err.Error(), "1 or 0") {
+		t.Errorf("yes: %v", err)
+	}
+}

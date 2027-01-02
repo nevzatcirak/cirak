@@ -34,6 +34,10 @@ type fake struct {
 	// ADR-017 A2 S3: one injectable error per native read, for the failure
 	// classification tests. Nil means the read behaves as before.
 	readErrGet, readErrStatus, readErrHistory, readErrPermission error
+	// ASK-STUCK (#3217): the native replies the run's stop sent (id, reply), the error the reply answers with, and the order of the calls.
+	replied  [][2]string
+	replyErr error
+	calls    []string
 }
 
 // reads returns the native read counters.
@@ -141,6 +145,7 @@ func (f *fake) Prompt(ctx context.Context, session, _, mid string) error {
 func (f *fake) Abort(context.Context, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls = append(f.calls, "abort")
 	f.aborts++
 	return nil
 }

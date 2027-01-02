@@ -1238,3 +1238,13 @@ made. Everything runtime-dependent is **UNVERIFIED**.
   load; that a real dispose emits the events A1.2 reads from source; the hello-before-listener ordering
   (A1.3(c)(ii)). Residual windows as stated in A1.3(c): event latency (milliseconds) and a silent drop (up to
   about 25 s). The epoch proves continuity of observation, not native identity (D21 Q1).
+
+## A1.6 ASK-STUCK (task #3217): what the person can do when a question cannot be named
+
+Found live on rc.33: with `permission.incarnation` at its default `off` (A1.1) every request stays `unattributed/identity_unverified`, so `get_execution_status` says `waiting_for_permission` and `pending_permission_count: 1` with no `pending_permission`, and `reply_permission` is refused `not_verified`. That is the design of A1.1 (the epoch is never fabricated), not a fault of the observer; whether the live Bridge had the relay or the incarnation on was not read (no configuration is read by a worker).
+
+What is added, none of it changing A1.1 or D-items:
+- `pending_permission_note` (execution status; `get_session` with a count above zero): a closed sentence, no native text: the question has no id here, `interrupt_execution` refuses it and then stops the run.
+- `interrupt_execution` refuses the pending requests of the run's own session BEFORE it aborts (reject only, at most 16, also on a second stop that finds a question the first left behind), each as one attempt and one result line of this journal with `policy_rule=stop_rejects_pending`. No journal line, no native write; a refusal that fails never stops the stop. It works with the relay off (the client replies); with the relay on the installed replier does. A session has one run at a time (the guard), so what it has pending is the run's or nobody's.
+- `send_prompt` admission: a pending question of a session whose run this process knows (and which holds no guard now) is refused the same way (audited against that run) and the prompt goes on; after a restart no run is known, nothing is refused, and the session stays held (OC-ORPHAN).
+- DESIGN-QUESTION (not decided here): giving the request id in `pending_permission` for an UNVERIFIED request whose session has exactly one run would let `reply_permission reject` name it, but A1.1/D21 Q1 say attribution needs the epoch. Turning `permission.incarnation` to `observed` is the existing way.

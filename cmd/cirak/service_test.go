@@ -73,6 +73,8 @@ type serviceHarness struct {
 	probeCall int
 	// probeUnres is the list of unresolved executions whose child is gone that the admin status carries (R4-INFLIGHT)
 	probeUnres []execution.UnresolvedRun
+	// probeRuns is the bounded list of in-flight runs the admin status carries (#3211)
+	probeRuns []execution.InFlightRun
 
 	execArgv []string
 	execEnv  []string
@@ -145,7 +147,7 @@ func (h *serviceHarness) deps() serviceDeps {
 		},
 		probeDetail: func(context.Context, string) (admin.Status, error) {
 			h.probeCall++
-			return admin.Status{InFlight: h.probeN, Unresolved: h.probeUnres}, h.probeErr
+			return admin.Status{InFlight: h.probeN, Unresolved: h.probeUnres, InFlightRuns: h.probeRuns}, h.probeErr
 		},
 	}
 }

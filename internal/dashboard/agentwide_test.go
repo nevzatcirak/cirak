@@ -117,7 +117,7 @@ func TestWhatItDidIsOneRowForEachRunNewestFirst(t *testing.T) {
 	if strings.Count(b, `<li><span class="arun-when">`) != 4 {
 		t.Errorf("rows = %d, want 4 (the create bootstrap is not a run of the job)", strings.Count(b, `<li><span class="arun-when">`))
 	}
-	wantNone(t, "what it did", b, "Ready.", "All 212 tests pass") // only the first sentence of the closing answer
+	wantNone(t, "what it did", withoutStory(b), "Ready.", "All 212 tests pass") // (the list of steps has the agent's own sentences: V6-2) only the first sentence of the closing answer
 }
 
 func TestARunsLineIsUntrustedText(t *testing.T) {

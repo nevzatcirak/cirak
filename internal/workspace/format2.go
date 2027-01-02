@@ -42,7 +42,9 @@ type Registries struct {
 // Docker provider then refuses a template that asks for apps).
 type Apps struct {
 	CodeServer, Agent, ClaudeCLI bool
-	Volume                       string
+	// OpenCode (OC-C1, ADR-038 A19 part 2): the workspace's OpenCode program comes from the volume (bin/opencode), the operator's own copy, like Claude Code.
+	OpenCode bool
+	Volume   string
 	// CodeServerIdleMinutes is how long code-server runs with no open connection before it stops itself (ADR-038 A1 CS2): 5 to 480, 0 is not stated (DefaultCodeServerIdleMinutes).
 	CodeServerIdleMinutes int
 }
@@ -204,7 +206,7 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 		t.Registries = &r
 	}
 	if raw, ok := f["apps"]; ok {
-		m, err := strictObject(raw, []string{"code_server", "code_server_idle_minutes", "agent", "claude_cli", "volume"}, false)
+		m, err := strictObject(raw, []string{"code_server", "code_server_idle_minutes", "agent", "claude_cli", "opencode", "volume"}, false)
 		if err != nil {
 			return errors.New("apps: " + err.Error())
 		}
@@ -218,7 +220,7 @@ func parseExtras2(f map[string]json.RawMessage, t *Template) error {
 				return errors.New("apps.code_server_idle_minutes must be a whole number of minutes from 5 to 480")
 			}
 		}
-		for k, dst := range map[string]*bool{"code_server": &t.Apps.CodeServer, "agent": &t.Apps.Agent, "claude_cli": &t.Apps.ClaudeCLI} {
+		for k, dst := range map[string]*bool{"code_server": &t.Apps.CodeServer, "agent": &t.Apps.Agent, "claude_cli": &t.Apps.ClaudeCLI, "opencode": &t.Apps.OpenCode} {
 			if _, ok := m[k]; ok {
 				if err := field(m, k, dst); err != nil {
 					return errors.New("apps." + k + " must be true or false")
@@ -374,7 +376,7 @@ func Options(t Template) []string {
 			out = append(out, "toolchain:source:"+t.Toolchain.Source)
 		}
 	}
-	for name, on := range map[string]bool{"app:code_server": t.Apps.CodeServer, "app:agent": t.Apps.Agent, "app:claude_cli": t.Apps.ClaudeCLI} {
+	for name, on := range map[string]bool{"app:code_server": t.Apps.CodeServer, "app:agent": t.Apps.Agent, "app:claude_cli": t.Apps.ClaudeCLI, "app:opencode": t.Apps.OpenCode} {
 		if on {
 			out = append(out, name)
 		}
