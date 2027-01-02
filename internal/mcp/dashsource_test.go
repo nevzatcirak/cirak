@@ -658,8 +658,12 @@ func TestAHugeSummaryDoesNotCloseTheSessionAndTheOverLimitWordsAreThePlainOnes(t
 	// a real over-limit message: the words
 	huge := `{"info":{"id":"msg_h","role":"assistant","sessionID":"ses_a","time":{"created":1,"completed":2}},"parts":[{"type":"text","text":"` + strings.Repeat("y", 9<<20) + `"}]}`
 	n.history = func(string) string { return messages(huge) }
-	_, err = s.call(context.Background(), "read_session_history", args{SessionID: "opencode:ses_a"})
-	if err == nil || !strings.Contains(envelope(err).Message, "too large to be read") || strings.Contains(envelope(err).Message, "upstream unavailable") || envelope(err).Code != "UPSTREAM_FAILURE" {
+	_, err = s.call(context.Background(), "read_session_history", args{SessionID: "opencode:ses_a"}) // a page of five: the words of a page, naming a smaller limit
+	if err == nil || !strings.Contains(envelope(err).Message, "smaller limit") || strings.Contains(envelope(err).Message, "upstream unavailable") || strings.Contains(envelope(err).Message, "a message too large") || envelope(err).Code != "UPSTREAM_FAILURE" {
+		t.Fatalf("the over-limit page: %v / %+v", err, envelope(err))
+	}
+	_, err = s.call(context.Background(), "read_session_history", args{SessionID: "opencode:ses_a", Limit: 1}) // one message: the words of a message
+	if err == nil || !strings.Contains(envelope(err).Message, "a message too large to be read") || strings.Contains(envelope(err).Message, "smaller limit") {
 		t.Fatalf("the over-limit message: %v / %+v", err, envelope(err))
 	}
 }

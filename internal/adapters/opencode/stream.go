@@ -92,6 +92,9 @@ func (s *scanner) keep(w *bytes.Buffer, b ...byte) error {
 
 // value consumes one JSON value whose first non-blank byte is first, appending its bytes to w when w is not nil (nothing is held when it is nil).
 func (s *scanner) value(first byte, w *bytes.Buffer, depth int) error {
+	if w == nil { // OC-BIG-2: a value that is skipped is walked without recursion, so its depth is not a reason to refuse the page (the old decoder took 10000 levels)
+		return s.skip(first)
+	}
 	if depth > maxScanDepth {
 		return errShape
 	}
@@ -176,6 +179,64 @@ func (s *scanner) value(first byte, w *bytes.Buffer, depth int) error {
 			return err
 		}
 	}
+}
+
+// skip consumes one value whose first byte is read, holding nothing and recursing never: a counter of the open brackets, strings walked by their escapes. It checks the brackets' balance and
+// the strings' end; the validity of what it skips is not its business (it is not kept).
+func (s *scanner) skip(first byte) error {
+	switch first {
+	case '"':
+		return s.str(nil)
+	case '}', ']', ',', ':':
+		return errShape
+	case '{', '[':
+	default:
+		for { // a number or a literal: up to the next delimiter
+			b, err := s.br.ReadByte()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				return s.fail(err)
+			}
+			switch b {
+			case ',', '}', ']', ' ', '\t', '\n', '\r':
+				return s.br.UnreadByte()
+			}
+		}
+	}
+	depth := 1
+	var stack []byte // the closers expected, innermost last: a mismatch is a broken body
+	if first == '{' {
+		stack = append(stack, '}')
+	} else {
+		stack = append(stack, ']')
+	}
+	for depth > 0 {
+		b, err := s.br.ReadByte()
+		if err != nil {
+			return s.fail(err)
+		}
+		switch b {
+		case '"':
+			if err := s.str(nil); err != nil {
+				return err
+			}
+		case '{':
+			stack = append(stack, '}')
+			depth++
+		case '[':
+			stack = append(stack, ']')
+			depth++
+		case '}', ']':
+			if stack[len(stack)-1] != b {
+				return errShape
+			}
+			stack = stack[:len(stack)-1]
+			depth--
+		}
+	}
+	return nil
 }
 
 // str consumes a string whose opening quote is read already.
@@ -325,6 +386,9 @@ func (s *scanner) summary(first byte, w *bytes.Buffer) error {
 					out.Write(kb)
 					out.WriteByte(':')
 					out.Write(raw.Bytes())
+					if s.kept+out.Len() > maxKeptBytes { // what the summary keeps is counted as it grows, not only at the end
+						return ErrResponseTooLarge
+					}
 					return nil
 				}); err != nil {
 					return err
@@ -337,6 +401,9 @@ func (s *scanner) summary(first byte, w *bytes.Buffer) error {
 			if ib == ',' {
 				if ib, err = s.ws(); err != nil {
 					return err
+				}
+				if ib == ']' { // a comma before the end of diffs
+					return errShape
 				}
 			} else if ib != ']' {
 				return errShape
@@ -420,11 +487,15 @@ func decodeMessages(r io.Reader) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b == 'n' { // null: the old decoder took it as an empty list
-		if err := s.value(b, nil, 0); err != nil {
+	if b == 'n' { // null: the old decoder took it as an empty list, and took nothing else that begins with n
+		var lit bytes.Buffer
+		if err := s.value(b, &lit, 0); err != nil {
 			return nil, err
 		}
-		return nil, nil
+		if lit.String() != "null" {
+			return nil, errShape
+		}
+		return nil, s.end()
 	}
 	if b != '[' {
 		return nil, errShape
@@ -449,11 +520,14 @@ func decodeMessages(r io.Reader) ([]Message, error) {
 			if b, err = s.ws(); err != nil {
 				return nil, err
 			}
+			if b == ']' { // a comma before the end
+				return nil, errShape
+			}
 		} else if b != ']' {
 			return nil, errShape
 		}
 	}
-	return out, nil
+	return out, s.end()
 }
 
 // decodeMessage reads one message object.
@@ -467,5 +541,26 @@ func decodeMessage(r io.Reader) (Message, error) {
 	if b != '{' {
 		return m, errShape
 	}
-	return m, s.message(&m)
+	if err := s.message(&m); err != nil {
+		return m, err
+	}
+	return m, s.end()
+}
+
+// end checks that nothing but blanks follows the value that was read: a body with garbage after it is refused, as the old decoder refused it.
+func (s *scanner) end() error {
+	for {
+		b, err := s.br.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return s.fail(err)
+		}
+		switch b {
+		case ' ', '\t', '\n', '\r':
+			continue
+		}
+		return errShape
+	}
 }

@@ -216,7 +216,10 @@ var (
 	ErrTransport        = errors.New("opencode transport unavailable or request canceled")
 	ErrResponseRead     = errors.New("opencode response read failed")
 	ErrResponseTooLarge = errors.New("opencode response exceeds 8 MiB")
-	ErrInvalidResponse  = errors.New("invalid opencode JSON response")
+	// ErrMessageTooLarge is what a read of ONE message answers when that message is over the bounds (OC-BIG-2, #3247); it is an ErrResponseTooLarge too (errors.Is), so every caller that knew the
+	// generic one still does. A page of many messages that is over the bound is the generic error alone: a smaller page reads it.
+	ErrMessageTooLarge error = messageTooLarge{}
+	ErrInvalidResponse       = errors.New("invalid opencode JSON response")
 )
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -513,6 +516,9 @@ func (c *Client) HistoryPage(ctx context.Context, id string, limit int, before s
 	var m []Message
 	var headers http.Header
 	e := c.doConsume(ctx, "GET", "/session/"+id+"/message?"+q.Encode(), nil, &headers, func(r io.Reader) (err error) { m, err = decodeMessages(r); return })
+	if limit == 1 && errors.Is(e, ErrResponseTooLarge) { // OC-BIG-2: a read of ONE message that is over the bound says so; a page of many does not
+		e = ErrMessageTooLarge
+	}
 	if len(m) > limit {
 		return nil, "", errors.New("upstream ignored history bound")
 	}
@@ -531,6 +537,9 @@ func (c *Client) Message(ctx context.Context, id, messageID string) (Message, er
 		return m, errors.New("invalid native session or message ID")
 	}
 	e := c.doConsume(ctx, "GET", "/session/"+id+"/message/"+messageID, nil, nil, func(r io.Reader) (err error) { m, err = decodeMessage(r); return })
+	if errors.Is(e, ErrResponseTooLarge) {
+		e = ErrMessageTooLarge
+	}
 	return m, e
 }
 
@@ -576,3 +585,8 @@ func (c *Client) Children(ctx context.Context, id string) ([]Session, error) {
 	}
 	return out, nil
 }
+
+type messageTooLarge struct{}
+
+func (messageTooLarge) Error() string        { return "opencode message exceeds the 8 MiB bound of one read" }
+func (messageTooLarge) Is(target error) bool { return target == ErrResponseTooLarge }
