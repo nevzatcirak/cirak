@@ -520,3 +520,16 @@ func TestConfigFileSwappedBetweenInspectionAndOpenIsRefused(t *testing.T) {
 		t.Fatalf("unswapped: %v", err)
 	}
 }
+
+// OC-CREATE (#3166): OpenCode is used everywhere but at a templated root (and below it).
+func TestOpenCodeIsUsedAtEveryPathButATemplatedRootAndBelowIt(t *testing.T) {
+	c := &Config{Roots: []Root{{Path: "/srv/host"}, {Path: "/srv/ws", Template: "claude-only"}}}
+	for path, want := range map[string]bool{"/srv/host": true, "/srv/host/x": true, "/srv/ws": false, "/srv/ws/x/y": false, "/srv/wsx": true, "/elsewhere": true} {
+		if got := c.OpenCodeUsed(path); got != want {
+			t.Errorf("%s: %v, want %v", path, got, want)
+		}
+	}
+	if !(*Config)(nil).OpenCodeUsed("/srv/ws") {
+		t.Error("no configuration: OpenCode is asked, as before")
+	}
+}

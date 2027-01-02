@@ -55,7 +55,8 @@ type lifecycleWiring struct {
 	remove *mcp.DeleteConfig
 	// deleteRefused is set when delete_enabled_at could not be recorded at startup: delete stays refused (the summary says so).
 	deleteRefused bool
-	store         *overlay.Store // nil without CIRAK_OVERLAY_DIR
+	store         *overlay.Store         // nil without CIRAK_OVERLAY_DIR
+	openCodeUsed  func(path string) bool // OC-CREATE (#3166): where OpenCode is used (a templated root is not)
 	roots         int
 
 	readOnly bool
@@ -114,7 +115,7 @@ func openLifecycle(env func(string) string, uid int, readOnly bool) (*lifecycleW
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle roots: %w", err)
 	}
-	w := &lifecycleWiring{catalog: &mcp.CatalogConfig{Roots: roots, Profiles: profilesChat(env)}, roots: len(cfg.Roots), readOnly: readOnly}
+	w := &lifecycleWiring{catalog: &mcp.CatalogConfig{Roots: roots, Profiles: profilesChat(env)}, roots: len(cfg.Roots), readOnly: readOnly, openCodeUsed: cfg.OpenCodeUsed}
 	fail := func(err error) (*lifecycleWiring, error) {
 		w.Close()
 		return nil, err
@@ -205,6 +206,7 @@ func (w *lifecycleWiring) apply(s *mcp.Server, runs *execution.Manager) {
 		return
 	}
 	s.Catalog = w.catalog
+	s.OpenCodeRoot = w.openCodeUsed // OC-CREATE (#3166): discovery and the catalog do not ask OpenCode about a root it is not used for
 	s.Create = w.create
 	s.Archive = w.archive
 	s.Delete = w.remove

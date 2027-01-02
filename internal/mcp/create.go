@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -851,7 +852,14 @@ func (c *CreateConfig) checkCaps(ctx context.Context, client *opencode.Client, t
 		ids map[string]bool
 		err error
 	}
-	roots := c.cfg.Roots
+	// OC-CREATE (#3166): the count asks OpenCode only about the roots where OpenCode is used (a templated root runs Claude Code in a workspace, which OpenCode cannot enter: D95 item 3), and the
+	// target root whatever it is. Every root that is asked and cannot be counted still refuses the create (fail closed stays).
+	roots := make([]lifecycle.Root, 0, len(c.cfg.Roots))
+	for _, r := range c.cfg.Roots {
+		if r.Path == target.Path || c.cfg.OpenCodeUsed(r.Path) {
+			roots = append(roots, r)
+		}
+	}
 	results := make([]result, len(roots))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
@@ -867,7 +875,7 @@ func (c *CreateConfig) checkCaps(ctx context.Context, client *opencode.Client, t
 			// the root must still be the directory recorded at startup, like the create
 			// target (#265 P3-4). A root that changed is a count that cannot be established.
 			if err := c.auth.CheckRoot(rctx, roots[i].Path); err != nil {
-				results[i].err = err
+				results[i].err = fmt.Errorf("%w: %v", errRootMoved, err)
 				return
 			}
 			list, err := client.ListDirectory(rctx, roots[i].Path, createCountWindow+1)
@@ -909,7 +917,14 @@ func (c *CreateConfig) checkCaps(ctx context.Context, client *opencode.Client, t
 			if errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, context.Canceled) || errors.Is(rctx.Err(), context.DeadlineExceeded) {
 				return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the native session count did not complete in time; no session was created", Retryable: true}
 			}
-			return sessionLimit("the number of existing sessions could not be established (cap state unknown); no session was created")
+			// which kind of thing could not be counted, in plain words and without a path; the Bridge's log says which root and why (class only, never what the native server sent)
+			kind := "a root OpenCode is used for"
+			if roots[i].Path == target.Path {
+				kind = "the root of this session"
+			}
+			class := countFailClass(r.err)
+			log.Printf("create_session: the OpenCode session count failed for root %s: %s", roots[i].Path, class)
+			return sessionLimit("the number of existing sessions could not be established for " + kind + " (" + countFailWords(class) + "; cap state unknown); no session was created")
 		}
 		for id := range r.ids {
 			total[id] = true
@@ -930,7 +945,42 @@ func (c *CreateConfig) checkCaps(ctx context.Context, client *opencode.Client, t
 	return nil
 }
 
-var errTruncated = errors.New("native list truncated")
+var (
+	errTruncated = errors.New("native list truncated")
+	errRootMoved = errors.New("the root is not the directory recorded at startup")
+)
+
+// countFailClass is the class of a count that failed, for the Bridge's log: a word, never the native server's text.
+func countFailClass(err error) string {
+	var he *opencode.HTTPError
+	switch {
+	case errors.Is(err, errTruncated):
+		return "too many sessions to count"
+	case errors.As(err, &he):
+		return fmt.Sprintf("the native server answered %d", he.Status)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed out"
+	}
+	if errors.Is(err, errRootMoved) {
+		return "the directory is not the one recorded at startup"
+	}
+	return "the listing could not be read"
+}
+
+// countFailWords is countFailClass in the refusal's own words.
+func countFailWords(class string) string {
+	switch {
+	case class == "too many sessions to count":
+		return "there are too many to count"
+	case strings.HasPrefix(class, "the native server answered"):
+		return "the native server refused to list them"
+	case class == "timed out":
+		return "the count timed out"
+	case strings.HasPrefix(class, "the directory"):
+		return "the directory is not the one recorded at startup"
+	}
+	return "the list could not be read"
+}
 
 // within reports whether dir is root or lies under it, lexically.
 func within(root, dir string) bool {

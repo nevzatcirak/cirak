@@ -339,6 +339,9 @@ func (s *Server) listNativeProjects(ctx context.Context) (listed []opencode.Sess
 		if p.Worktree == "" || !s.Policy.UnderRoot(p.Worktree) {
 			continue
 		}
+		if s.OpenCodeRoot != nil && !s.OpenCodeRoot(p.Worktree) { // OC-CREATE (#3166): a project below a root OpenCode is not used for
+			continue
+		}
 		inScope = append(inScope, p)
 	}
 	if len(inScope) > maxProjects {
@@ -373,6 +376,9 @@ func (s *Server) listNativeProjects(ctx context.Context) (listed []opencode.Sess
 	// project (worktree "/") and a project whose git top level is above the root are covered without trusting either
 	// literal. The root itself is an admitted directory; DirectoryAllowed re-checks its real path.
 	for _, root := range s.Policy.Roots {
+		if s.OpenCodeRoot != nil && !s.OpenCodeRoot(root) { // OC-CREATE (#3166): OpenCode is not used there; nothing to ask, and nothing that failed
+			continue
+		}
 		if ok, e := s.Policy.DirectoryAllowed(ctx, root); e != nil || !ok {
 			notes = append(notes, fmt.Sprintf("root %s skipped: not a real path under the allowed roots", root))
 			continue
