@@ -126,18 +126,29 @@ type Root struct {
 	Bound bool
 }
 
-// OpenCodeUsed says whether OpenCode is used at the directory path (the root itself or below it) (OC-CREATE, #3166): false only for a configured root with a template, which runs Claude Code in a workspace (D95 item 3: a create for
-// OpenCode there is refused). Every other path, a host root or one that is no configured root, is a place OpenCode may be used: the answer is never "no" by guessing.
+// OpenCodeUsed says whether OpenCode is used at the directory path (the root itself or below it) (OC-CREATE, #3166; OC-CREATE-2, #3219): false for a configured root with a template, which runs Claude
+// Code in a workspace (a session of OpenCode there is refused), and for a path whose most specific configured root does not hold the create mode (the projects root: onboard and publish only, a folder
+// OpenCode's own user may not enter): no OpenCode session is made there, so none is counted for another root. Every other path, a host root or one that is no configured root, is a place OpenCode may be
+// used: the answer is never "no" by guessing. Its callers are the count of create_session (internal/mcp/create.go) and discovery and the catalog (Server.OpenCodeRoot): none of them asks OpenCode about
+// such a root any more, and none reports it as the reason a listing is partial.
 func (c *Config) OpenCodeUsed(path string) bool {
 	if c == nil {
 		return true
 	}
-	for _, r := range c.Roots {
-		if r.Template != "" && (path == r.Path || strings.HasPrefix(path, r.Path+string(filepath.Separator))) { // the root, or a directory below it
+	var best *Root
+	for i := range c.Roots {
+		r := &c.Roots[i]
+		if path != r.Path && !strings.HasPrefix(path, r.Path+string(filepath.Separator)) { // neither the root nor a directory below it
+			continue
+		}
+		if r.Template != "" {
 			return false
 		}
+		if best == nil || len(r.Path) > len(best.Path) {
+			best = r
+		}
 	}
-	return true
+	return best == nil || best.Allows(ModeCreate)
 }
 
 // Allows reports whether the root grants mode.
