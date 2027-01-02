@@ -263,7 +263,7 @@ func TestTheComposeFileAndTheEnvExampleCarryTheUserMap(t *testing.T) {
 // second was the comparison, which took the adapter's command line (it follows the parts by design) for a change of the configuration.
 func TestTheVerdictsLoopDoesNotUseTheCountOfCommandsAndTheUpgradeComparesWhatMustStay(t *testing.T) {
 	src := read(t, trialText)
-	if strings.Contains(src, "for n in 1 2 3 4 5 6 7 8 9") || !strings.Contains(src, "for st in 1 2 3 4 5 6 7 8 9; do") {
+	if strings.Contains(src, "for n in 1 2 3 4 5 6 7 8 9") || !strings.Contains(src, "for st in 1 2 3 4 5 6 7 8 9 10; do") {
 		t.Error("the verdict's loop uses n, the count of commands by hand")
 	}
 	if !strings.Contains(src, `grep -v -e '"apps_dir"' -e '"command": ".*/apps.*/bin/claude"'`) {

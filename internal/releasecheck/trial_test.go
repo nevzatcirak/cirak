@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 const trialText = "docs/deploy/first-install-trial.yml.txt"
@@ -67,7 +68,7 @@ func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testin
 		`-p 127.0.0.1:5000:5000`, "sed -n '/^FROM \\${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile", "ENV CIRAK_IN_CONTAINER=1",
 		"Stage 8, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
 		// DOCKER-6 part 4: the whole way, by the README's commands
-		"bash first-install.sh --yes", "curl the four files", "setup code", "/login/password", "onboard_repository", "create_session", "undo", `= 9 ]`, "X-Cirak-Console-Action: 1", "/workspaces/$id/$1", "DOCKER-7",
+		"bash first-install.sh --yes", "curl the four files", "setup code", "/login/password", "onboard_repository", "create_session", "undo", `= 10 ]`, "X-Cirak-Console-Action: 1", "/workspaces/$id/$1", "DOCKER-7",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial text lacks %q", want)
@@ -257,5 +258,50 @@ func TestTheTrialBuildsTheWorkerImageAndUpgradesWithTheScript(t *testing.T) {
 	j := strings.Index(src, "      - name: Stage 9")
 	if i < 0 || j < i || strings.Count(src[i:j], `>> "$TRIAL/hand-upgrade"`) != 1 {
 		t.Error("the upgrade stage does not count exactly one command by hand")
+	}
+}
+
+// OC-C1b (P2-2 of #3206): stage 10 (c) counts the relays left in the workspace so that the counting shell is never in its own count (the pattern is written [c]irak-ws-run, which its own command line does not
+// match), and says plainly when the image has no pgrep. The line itself is tried below in a shell with no relay (0) and with a stand-in (1); the old line counted itself (1 with no relay).
+func TestTheTrialsRelayCountDoesNotCountItself(t *testing.T) {
+	src := read(t, trialText)
+	for _, want := range []string{`pgrep -f "[c]irak-ws-run relay"`, "command -v pgrep", "NOPGREP", "the worker image has no pgrep"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial text lacks %q", want)
+		}
+	}
+	if strings.Contains(src, `pgrep -f "cirak-ws-run relay"`) {
+		t.Error("the counting shell counts itself again")
+	}
+	if strings.Contains(src, `"10 opencode road:`) == false || !strings.Contains(src, "for st in 1 2 3 4 5 6 7 8 9 10; do") {
+		t.Error("stage 10 is not among the stages the verdict names")
+	}
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("no pgrep here")
+	}
+	count := `sh -c 'command -v pgrep >/dev/null 2>&1 || { echo NOPGREP; exit 0; }; pgrep -f "[c]irak-ws-run relay" | wc -l' | tr -d ' '`
+	run := func(script string) string {
+		out, err := exec.Command("bash", "-c", script).Output()
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := run(count); got != "0" {
+		t.Errorf("with no relay the count is %q, want 0", got)
+	}
+	// the stand-in: a sleep whose own name is a relay's (started by Go, so no shell line of ours holds the words)
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep here")
+	}
+	st := &exec.Cmd{Path: sleep, Args: []string{"cirak-ws-run relay 4096", "5"}}
+	if err := st.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Process.Kill(); _ = st.Wait() }()
+	time.Sleep(300 * time.Millisecond)
+	if got := run(count); got != "1" {
+		t.Errorf("with a stand-in the count is %q, want 1", got)
 	}
 }

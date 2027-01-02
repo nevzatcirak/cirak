@@ -104,7 +104,10 @@ type CreateConfig struct {
 	sem  chan struct{} // one create at a time: the caps hold under concurrency
 	now  func() time.Time
 	ws   WorkspaceSessions // WIRE-1e: the workspaces of the templated roots; nil keeps a templated root refused
-	bind Bindings          // ADR-022 A1 WP1: the roots of workspaces bound to a cloned project, next to the configured ones; nil: none
+	// ocInWS is workspace.opencode_in_workspaces (OC-C1, ADR-038 A19 part 3): OpenCode runs in a workspace's container. An OpenCode create on a templated root is then refused in other words: one OpenCode agent
+	// has a container of its own (D266 point 1), and opening that container by itself is part 4.
+	ocInWS bool
+	bind   Bindings // ADR-022 A1 WP1: the roots of workspaces bound to a cloned project, next to the configured ones; nil: none
 }
 
 // WorkspaceSessions is what create_session needs of the Docker workspaces (ADR-038, D95 item 1): WorkDir makes the one workspace of a templated root when it is not there, and
@@ -314,6 +317,13 @@ func plural(n int64, unit string) string {
 func (c *CreateConfig) SetBindings(b Bindings) {
 	if c != nil {
 		c.bind = b
+	}
+}
+
+// SetOpenCodeInWorkspaces records workspace.opencode_in_workspaces (OC-C1): false is the default and changes nothing.
+func (c *CreateConfig) SetOpenCodeInWorkspaces(on bool) {
+	if c != nil {
+		c.ocInWS = on
 	}
 }
 
@@ -695,6 +705,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	// build, and this tool must never create a session in the host directory of such a root: refused before the key is reserved or anything is started.
 	if root.Template != "" {
 		if harness != harnessClaudeCode {
+			if c.ocInWS { // OC-C1: the switch is on; what is refused now is the making of the agent on THIS container
+				return nil, execution.Fail("FORBIDDEN", "workspace_opencode_one_agent: an OpenCode agent has a container of its own in this release, so one is not made on the container of this project (Claude Code agents may share it); opening its own container by itself is the next part of the work (ADR-038 A19 part 4)")
+			}
 			return nil, execution.Fail("FORBIDDEN", "workspace_opencode_not_wired: OpenCode does not run in a workspace yet (D95 item 3)")
 		}
 		if c.ws == nil {

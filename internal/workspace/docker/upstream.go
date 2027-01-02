@@ -181,7 +181,7 @@ type appsStamp struct {
 // volume that changes within the minute: the directory was checked once, when the Bridge started (checkAppsDir: the Bridge's own, read-only, not group-writable), and is not re-checked here.
 func (p *Provider) checkAppsOncePerMinute(tpl workspace.Template) error {
 	// the key is everything the check asks of the volume: its directory, the pin, and which apps are enabled (each adds an entrypoint to look for), review #1580 P3-2
-	key := fmt.Sprintf("%s\x00%s\x00%t%t%t", p.cfg.AppsDir, tpl.Apps.Volume, tpl.Apps.CodeServer, tpl.Apps.Agent, tpl.Apps.ClaudeCLI)
+	key := fmt.Sprintf("%s\x00%s\x00%t%t%t%t", p.cfg.AppsDir, tpl.Apps.Volume, tpl.Apps.CodeServer, tpl.Apps.Agent, tpl.Apps.ClaudeCLI, tpl.Apps.OpenCode)
 	p.appsMu.Lock()
 	defer p.appsMu.Unlock()
 	now := p.cfg.Now()
