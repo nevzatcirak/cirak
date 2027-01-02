@@ -54,6 +54,7 @@ type agentWork struct {
 	Runs     []agentRun
 	WorkedMS int64
 	CostUSD  float64
+	Story    *agentStory // V6-2: the steps of the drawing, from the same model
 }
 
 // agentRun is one row of "What it did" (AGENT-WIDE item 3): when the run began, how long it took, how many files it changed, and one plain line: the first sentence of its closing answer, or
@@ -215,6 +216,7 @@ func (d *dash) agentWorkOf(ctx context.Context, l i18n.Lang, wsID string, a Proj
 	}
 	w = d.agentWorkFrom(l, m, a.Directory)
 	w.Title = s.Title
+	w.Story = d.agentStoryOf(l, m, s.Harness, s.ID)
 	w.Memory = d.agentMemory(ctx, s) // OUT-OF-MEMORY (#2753): the sentence of an out-of-memory kill in the newest run, from the daemon's word only
 	if w.Answer == "" && len(w.Steps) == 0 && len(w.Changes) == 0 && w.ChangesMore == 0 && w.Now == "" {
 		why = whyNothing
