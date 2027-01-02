@@ -121,17 +121,17 @@ func TestAnOpenCodeSessionWithARunCirakStartedIsARowAndNoOtherIs(t *testing.T) {
 		}
 	}
 	run := b.Agents[by["/session/opencode/ses_run"]]
-	if run.Tool != "OpenCode" || run.Model != "gpt-5" || run.State != "working" || run.Waiting || run.Machine != "box-1" || run.Project != "OpenCode" || run.Workspace != "" {
+	if run.Tool != "OpenCode" || run.Model != "gpt-5" || run.State != "working" || run.Waiting || run.Machine != "box-1" || run.Project != "api" || run.Workspace != "" {
 		t.Errorf("run row %+v", run)
 	}
-	if run.Agent != "Fix the [31m cart page" || run.Face != "" || run.Letter != "OC" {
-		t.Errorf("name %q face %q letter %q: the title is cut as a job title is, and the picture is OpenCode's mark, never a face", run.Agent, run.Face, run.Letter)
+	if !strings.HasPrefix(run.Face, "/faces/") || run.Letter != "" || strings.Contains(run.Agent, "cart") || strings.Contains(run.Agent, "Fix") || run.Agent == "" {
+		t.Errorf("name %q face %q letter %q: a name of the desk's list and its face (ONE-AGENT, D267), never the title", run.Agent, run.Face, run.Letter)
 	}
 	if run.Current == nil || run.Current.Kind != "command" || run.Counts["write"] != 1 || run.Counts["command"] != 1 || len(run.Steps) != 3 || !run.Steps[0].Failed || run.Steps[1].Name != "cart.go" {
 		t.Errorf("steps of the run row: %+v", run)
 	}
 	wait := b.Agents[by["/session/opencode/ses_wait"]]
-	if wait.Agent != "OpenCode" || wait.State != "working" || !wait.Waiting || wait.Model != "" {
+	if wait.Agent == "OpenCode" || wait.Agent == "" || !strings.HasPrefix(wait.Face, "/faces/") || wait.State != "working" || !wait.Waiting || wait.Model != "" {
 		t.Errorf("waiting row %+v", wait)
 	}
 	done := b.Agents[by["/session/opencode/ses_done"]]
@@ -149,7 +149,7 @@ func TestAnOpenCodeSessionWithARunCirakStartedIsARowAndNoOtherIs(t *testing.T) {
 		}
 	}
 	bob, _ := ocGet(t, h, "bob")
-	if len(bob.Agents) != 1 || bob.Agents[0].Href != "/session/opencode/ses_bobs" || bob.Agents[0].Agent != "Bob's" {
+	if len(bob.Agents) != 1 || bob.Agents[0].Href != "/session/opencode/ses_bobs" || bob.Agents[0].Agent == "Bob's" || bob.Agents[0].Agent == "" {
 		t.Errorf("bob's rows are his own: %+v", bob.Agents)
 	}
 }
@@ -323,7 +323,7 @@ func TestOpenCodeRowsNeedNoProjects(t *testing.T) {
 	b.Begin(steps.OpenCodeKey("ses_run"), time.Unix(1_700_000_000, 0))
 	src := personSessions{&fakeSource{}, map[string][]Session{"alice": {{Harness: "opencode", ID: "ses_run", Title: "Alone", State: "running"}}}}
 	h := NewHandlerOptions(src, nil, Options{LiveOpenCode: ocLive{b}})
-	if got, raw := ocGet(t, h, "alice"); len(got.Agents) != 1 || got.Agents[0].Agent != "Alone" {
+	if got, raw := ocGet(t, h, "alice"); len(got.Agents) != 1 || got.Agents[0].Agent == "Alone" || got.Agents[0].Agent == "" {
 		t.Fatalf("rows: %s", raw)
 	}
 }

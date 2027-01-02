@@ -102,6 +102,17 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 			}
 		}
 	}
+	taken := map[string]bool{}
+	for _, r := range all {
+		taken[strings.ToLower(strings.ReplaceAll(r.Name, " ", "-"))] = true
+	}
+	var loose []sessionRow // the sessions that are an agent of no project: each has a name of the desk's list (ONE-AGENT, D267 point 1)
+	for _, s := range sessions {
+		if !s.IsAgent && !s.Archived {
+			loose = append(loose, s)
+		}
+	}
+	given := sessionAgentNames(loose, taken)
 	for _, s := range sessions {
 		if s.IsAgent || s.Archived {
 			continue
@@ -112,11 +123,14 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 			continue // a session nobody works on and that did not end today is not an agent of Home
 		}
 		r := v6Row{Href: s.Href, Kind: st.Kind, Running: st.Kind == StateWorks, at: at, Where: l.T("v6.nowhere")}
-		if s.Harness == "claudecode" {
+		if p := sessionPlace(s.Root); p != "" {
+			r.Where = p
+		} else if s.Harness == "claudecode" {
 			r.Where = l.T("v6.terminal")
 		}
-		r.Name = s.HarnessName
-		r.Letter = strings.ToUpper(firstLetter(r.Name))
+		nm := given[s.ID]
+		r.Name = displayName(nm)
+		r.FaceSrc, r.Letter = agentFace(nm)
 		r.Job, r.NoJob = l.T("home.table.nojob"), true
 		if t := cleanJobTitle(s.Title); t != "" {
 			r.Job, r.NoJob = cutAtWord(t, v6JobWords), false

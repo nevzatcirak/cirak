@@ -6,6 +6,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 	"unicode"
 
@@ -123,7 +124,11 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 			}
 		}
 	}
-	all = append(all, d.openCodeRows(rows)...)
+	taken := map[string]bool{}
+	for _, a := range all {
+		taken[strings.ToLower(strings.ReplaceAll(a.Agent, " ", "-"))] = true
+	}
+	all = append(all, d.openCodeRows(rows, taken)...)
 	sort.SliceStable(all, func(i, j int) bool { // who works first, then who worked last
 		if all[i].working != all[j].working {
 			return all[i].working
@@ -265,11 +270,18 @@ type SessionLiveSource interface {
 // openCodeRows are the rows of the person's OpenCode sessions whose run Cirak started, now or last (D250 Q1 (a)): one per session of rows that is OpenCode's, not archived and known to the
 // source. The name is the session's title as a job title is cut, else "OpenCode"; the picture is OpenCode's own mark (two letters, never a face); the link is the session's own page. A
 // run that waits for a permission works and waits. Nothing but what steps holds and the session's own state, title and time is read.
-func (d *dash) openCodeRows(rows []Session) []liveAgent {
+func (d *dash) openCodeRows(rows []Session, taken map[string]bool) []liveAgent {
 	if d.liveOC == nil {
 		return nil
 	}
 	var out []liveAgent
+	var loose []sessionRow
+	for _, r := range rows {
+		if r.Harness == harnessOpenCode && !r.Archived {
+			loose = append(loose, sessionRow{ID: r.ID, Title: r.Title})
+		}
+	}
+	given := sessionAgentNames(loose, taken) // ONE-AGENT (#3213): a name of the desk's list, the same as Home's
 	for _, r := range rows {
 		if r.Harness != harnessOpenCode || r.Archived {
 			continue
@@ -279,11 +291,11 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 		if href == "" || !ok {
 			continue
 		}
-		name := cleanJobTitle(r.Title)
-		if name == "" {
-			name = "OpenCode"
+		name, project := displayName(given[r.ID]), sessionPlace(r.Root)
+		if project == "" {
+			project = "OpenCode"
 		}
-		v := liveAgent{Project: "OpenCode", Agent: name, Href: href, Letter: "OC", Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
+		v := liveAgent{Project: project, Agent: name, Href: href, Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
 		st := stateOfSession(i18n.EN, sessionRow{State: r.State, Archived: r.Archived}, v.last, d.now()) // the kind is a closed word: the language does not matter
 		v.Kind, v.Waiting = string(st.Kind), st.Kind == StateWaits
 		switch r.State {
@@ -305,6 +317,8 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 		if !v.working && snap.End != nil {
 			v.End = &liveEnd{Kind: snap.End.Kind, Limit: snap.End.Limit, At: liveTime(snap.End.At)}
 		}
+		v.Face, v.Letter = agentFace(given[r.ID])
+		v.ShortJob = cleanShortJob(cleanJobTitle(r.Title)) // the job in words, when it is short enough; the name is never the title
 		out = append(out, v)
 	}
 	return out
