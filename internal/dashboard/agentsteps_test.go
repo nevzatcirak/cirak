@@ -27,7 +27,7 @@ func storyPage(t *testing.T) string {
 
 func TestV62TheStepsAreListedNewestFirstWithTheAgentsOwnSentences(t *testing.T) {
 	b := storyPage(t)
-	wantAll(t, "the steps", b, `<section class="asteps" id="asteps"`, `<ol id="as-list"`, `data-st="think"`, "class=\"as-say\">Sign-in works.\nA second person is refused, as it should be.</p>", "Read 7 files", "Wrote refusal.go", `<li data-st="command" data-item="s1-11" class="bad">`, "Ran a command, it did not work")
+	wantAll(t, "the steps", b, `<section class="asteps" id="asteps"`, `<ol id="as-list"`, `data-st="think"`, "class=\"as-say\">Sign-in works.\nA second person is refused, as it should be.</p>", "Read 7 files", "Wrote refusal.go", `data-item="s1-11"`, `class="bad">`, "Ran a command, it did not work")
 	if i, j := strings.Index(b, "Sign-in works.\nA second"), strings.Index(b, "Looking at the sign-in first"); i < 0 || j < 0 || i > j {
 		t.Errorf("the newest sentence must come before the oldest (%d, %d)", i, j)
 	}
@@ -39,14 +39,12 @@ func TestV62TheStepsAreListedNewestFirstWithTheAgentsOwnSentences(t *testing.T) 
 // ADR-041 invariant 8, D260: what a tool was given or gave back is never in the page's own answer; a step carries only the addresses of the existing per-item route, which is read on request.
 func TestV62AStepsInputAndOutputAreNeverInThePagesOwnAnswer(t *testing.T) {
 	b := storyPage(t)
-	in := regexp.MustCompile(`href="(/session/claudecode/[^"]+/transcript/output/[^"]+/(?:input|output))" data-sheet=`).FindAllStringSubmatch(b, -1)
+	in := regexp.MustCompile(`class="as-io" href="(/session/claudecode/[^"]+/transcript/output/[^"/]+/both)" data-sheet=`).FindAllStringSubmatch(b, -1)
 	if len(in) == 0 {
 		t.Fatal("no step opens its input and output through the per-item route")
 	}
-	for _, m := range in {
-		if !strings.HasSuffix(m[1], "/input") && !strings.HasSuffix(m[1], "/output") {
-			t.Errorf("odd route %q", m[1])
-		}
+	if n := strings.Count(b, `class="as-io"`); n != len(in) || n > 30 {
+		t.Errorf("one word per step: %d links, %d of the route", n, len(in))
 	}
 	wantNone(t, "the page's own answer", b, "<pre", "tr-part-text", "fetch(")
 }
@@ -80,4 +78,11 @@ func TestV62ThirtyStepsThenTheWholeConversation(t *testing.T) {
 		t.Errorf("%d steps, want exactly 30", n)
 	}
 	wantAll(t, "the older steps", b, `<a class="act" href="/session/claudecode/`, `/transcript">The whole conversation</a>`)
+}
+
+// fit2Closed is the model of fit2Model whose newest run has ended: "What it said last" is shown for a finished agent only (V6-2b).
+func fit2Closed() TranscriptModel {
+	m := fit2Model()
+	m.Runs[len(m.Runs)-1].Ended, m.Runs[len(m.Runs)-1].State = v2Now, "completed"
+	return m
 }

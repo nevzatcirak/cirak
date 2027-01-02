@@ -951,7 +951,7 @@ func (c *CreateConfig) checkCaps(ctx context.Context, client *opencode.Client, t
 				return &execution.Error{Code: "UPSTREAM_TIMEOUT", Message: "the native session count did not complete in time; no session was created", Retryable: true}
 			}
 			// which kind of thing could not be counted, in plain words and without a path; the Bridge's log says which root and why (class only, never what the native server sent)
-			kind := "a root OpenCode is used for"
+			kind := "another root where sessions are made"
 			if roots[i].Path == target.Path {
 				kind = "the root of this session"
 			}
