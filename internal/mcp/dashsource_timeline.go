@@ -161,7 +161,11 @@ func convertWindow(ctx context.Context, msgs []opencode.Message, conv func(openc
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, conv(m))
+		c := conv(m)
+		if m.Info.Role == "user" && c.Item.DiffState == string(opencode.DiffChanges) && BranchChangeIn(msgs, m.Info.ID) { // TRUTH-1 item 2 (#3176)
+			c.Item.DiffBranch = true
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }

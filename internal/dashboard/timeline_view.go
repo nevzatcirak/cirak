@@ -439,6 +439,9 @@ func expandItemID(msgID, partID string) string {
 
 func (d *dash) messageView(m MessageItem, harness, id, msgID string) *tlMessage {
 	out := &tlMessage{DiffLabel: diffStateLabel(m.DiffState), Redacted: redactionCountText(m.Redactions)}
+	if m.DiffBranch && m.DiffState == "changes" {
+		out.DiffLabel = "diff summary: includes files that came with a branch change, not only the agent's own work"
+	}
 	if m.PartsMore > 0 {
 		out.PartsMore = plural(m.PartsMore, "more part", "more parts") + ", expand"
 	}

@@ -373,6 +373,10 @@ func clockRows(rows []execRow, now time.Time) {
 			r.Duration = durationText(r.endedAt.Sub(r.startedAt))
 		case terminalState(r.State):
 			r.Duration = "-"
+		case r.UnavailableSince != nil && !r.UnavailableSince.IsZero():
+			// TRUTH-1 item 1 (#3176): a run whose end is not known because the Bridge's reads of the native server fail has no running time to show: the clock stands still at the last news, and the
+			// words say so. "Running for 42 min" would be a number nobody measured.
+			r.Duration = "No answer since " + r.UnavailableSince.UTC().Format("15:04Z")
 		default:
 			r.Duration = "Running for " + durationText(now.Sub(r.startedAt))
 		}

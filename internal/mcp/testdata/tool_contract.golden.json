@@ -1708,6 +1708,12 @@
                     },
                     "files": {
                       "type": "integer"
+                    },
+                    "includes_branch_change": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string"
                     }
                   },
                   "required": [

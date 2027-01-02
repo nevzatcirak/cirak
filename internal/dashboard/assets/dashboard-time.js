@@ -13,4 +13,6 @@ a('[data-utc]').forEach(x=>x.hidden=true);
 e=d.querySelector('[data-utc-day]');
 v=e&&f(g(e,'data-utc-day'),e);
 if(v){e.textContent=g(e,'data-date')+(new Date().getTimezoneOffset()?', '+(W.yourtime||'from {0} to {1} your time').replace(/\{\d\}/g,v):'');}
+k=d.querySelector('[data-hist]');e=location.search;try{v=Intl.DateTimeFormat().resolvedOptions().timeZone}catch(x){}
+k&&!g(k,'data-tz')&&!e.includes('tz=')&&v&&v!='UTC'&&location.replace(e+(e?'&':'?')+'tz='+encodeURIComponent(v));
 })();
