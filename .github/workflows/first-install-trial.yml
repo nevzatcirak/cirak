@@ -54,7 +54,7 @@ permissions:
 
 jobs:
   trial:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
     steps:
       - name: Check the inputs
@@ -100,7 +100,7 @@ jobs:
           set -eu
           # No release has the first start's commands yet, so the binary is built from this checkout. Everything after the verified download in the Containerfile is the REAL one (the git step,
           # the owners, the labels): the trial's Containerfile is a `fetch` stage made from the binary, then the real file from `FROM ${RUNTIME_IMAGE}` on.
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$TRIAL/ctx/dl/cirak" ./cmd/cirak
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$TRIAL/ctx/dl/cirak" ./cmd/cirak
           { printf 'ARG RUNTIME_IMAGE\nFROM scratch AS fetch\nCOPY dl /dl\n'; sed -n '/^FROM \${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile; } > "$TRIAL/Containerfile.trial"
           grep -q '^ENV CIRAK_IN_CONTAINER=1' "$TRIAL/Containerfile.trial"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.1 -t cirak-trial:one "$TRIAL/ctx"
