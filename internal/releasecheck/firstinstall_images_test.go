@@ -491,9 +491,16 @@ func TestAStoppedUpgradeIsFinishedWithTheSameMending(t *testing.T) {
 
 func TestTheConsolePortIsTheFlagsWhenItIsGiven(t *testing.T) {
 	f := newFI(t)
-	p := freeLoopbackPort(t)
-	if code, out := f.run("y\n", args("--console-port", strconv.Itoa(p))...); code != 0 || !strings.Contains(out, "https://localhost:"+strconv.Itoa(p)) {
-		t.Fatalf("exit %d\n%s", code, out)
+	var p int
+	for try := 1; ; try++ { // TEST-PORT: the port the test names is free when it is taken; another port only for the script's refusal naming exactly it, at most portTries times
+		p = freeLoopbackPort(t)
+		code, out := f.run("y\n", args("--console-port", strconv.Itoa(p))...)
+		if code == 0 && strings.Contains(out, "https://localhost:"+strconv.Itoa(p)) {
+			break
+		}
+		if try == portTries || !portTaken(out, p) {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
 	}
 	if env := read2(t, filepath.Join(f.dir, ".env")); !strings.Contains(env, "\nCIRAK_CONSOLE_PORT="+strconv.Itoa(p)+"\n") {
 		t.Errorf(".env does not carry the port:\n%s", env)
