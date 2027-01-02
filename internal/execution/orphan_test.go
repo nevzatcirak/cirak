@@ -180,3 +180,106 @@ func waitSends(f *fake, n int) bool {
 	}
 	return false
 }
+
+// FIX-3243 (#3254, B's read #3246): a turn that a person's own OpenCode process runs (a TUI that started its own server) is absent from THIS server's status and question lists, and a running tool part
+// shows only when it started. So "absent" is no proof of idle: a message with a tool part that is `running` or `pending` is given up only after the much longer bound `orphanToolBound`; the
+// short no-progress bound is for a message with no such part.
+
+func runningBash(startedAgo time.Duration, status string) string {
+	return `{"type":"tool","tool":"bash","callID":"call_1","state":{"status":"` + status + `","time":{"start":` + msNow(-startedAgo) + `},"metadata":{"output":"still writing"}}}`
+}
+
+func orphanSettleWith(f *fake) (error, int) {
+	m := orphanManager(f)
+	defer m.Close()
+	_, _, err := m.SendPrompt(context.Background(), m.r, PromptSpec{Session: "ses_test", Prompt: "next", Key: "orphan-key-0101", SettleOrphan: true})
+	if err == nil {
+		waitSends(f, 1) // the prompt goes out from the run's own goroutine
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return err, f.sends
+}
+
+func TestATuiTurnOfAnotherProcessWithARunningToolIsNotAnOrphan(t *testing.T) {
+	for _, status := range []string{"running", "pending"} {
+		f := orphanFake(4*time.Minute, runningBash(3*time.Minute, status)) // the probe of B: absent from the status list, a bash part started 3 minutes ago
+		if err, sends := orphanSettleWith(f); err == nil || sends != 0 {
+			t.Errorf("%s: a running tool of another process was given up (%v, sends %d)", status, err, sends)
+		}
+	}
+	// it is refused in the words too: the plain refusal, not the offer of the flag
+	f := orphanFake(4*time.Minute, runningBash(3*time.Minute, "running"))
+	m := orphanManager(f)
+	defer m.Close()
+	_, err := m.Send(context.Background(), "ses_test", "next", "orphan-key-0102")
+	if err == nil || strings.Contains(err.Error(), "settle_orphan") {
+		t.Errorf("the flag was offered for a turn that may be running: %v", err)
+	}
+	// the same message is an orphan once it has been quiet for the long bound (a restart left it), and a finished tool part does not count as running
+	f = orphanFake(3*time.Hour, runningBash(2*time.Hour, "running"))
+	if err, sends := orphanSettleWith(f); err != nil || sends != 1 {
+		t.Errorf("an old running tool part was not given up: %v (sends %d)", err, sends)
+	}
+	f = orphanFake(10*time.Minute, runningBash(8*time.Minute, "completed"))
+	if err, _ := orphanSettleWith(f); err != nil {
+		t.Errorf("a finished tool part held the session: %v", err)
+	}
+}
+
+// B's J2, J4 and J6: what changes between the two looks is read by the second look
+func TestWhatChangesBetweenTheTwoLooksIsRefused(t *testing.T) {
+	for name, change := range map[string]func(f *fake){
+		"the session turns busy": func(f *fake) {
+			f.mu.Lock()
+			f.missing, f.status = false, "busy"
+			f.nativeStatus = &opencode.Status{Type: "busy"}
+			f.mu.Unlock()
+		},
+		"the status cannot be read":    func(f *fake) { f.mu.Lock(); f.readErrStatus = context.DeadlineExceeded; f.mu.Unlock() },
+		"the questions cannot be read": func(f *fake) { f.mu.Lock(); f.readErrPermission = context.DeadlineExceeded; f.mu.Unlock() },
+		"a question appears":           func(f *fake) { f.mu.Lock(); f.permission = true; f.mu.Unlock() },
+	} {
+		f := orphanFake(10 * time.Minute)
+		m := orphanManager(f)
+		m.orphanGap = 200 * time.Millisecond
+		go func() { time.Sleep(60 * time.Millisecond); change(f) }()
+		_, _, err := m.SendPrompt(context.Background(), m.r, PromptSpec{Session: "ses_test", Prompt: "next", Key: "orphan-key-0103", SettleOrphan: true})
+		m.Close()
+		if err == nil || f.sends != 0 {
+			t.Errorf("%s: the orphan was given up (%v, sends %d)", name, err, f.sends)
+		}
+	}
+}
+
+func TestTheWordsSayWhatIsKnown(t *testing.T) {
+	f := orphanFake(10 * time.Minute)
+	m := orphanManager(f)
+	defer m.Close()
+	_, err := m.Send(context.Background(), "ses_test", "next", "orphan-key-0104")
+	if err == nil || strings.Contains(err.Error(), "says the session is idle") || !strings.Contains(err.Error(), "does not run it") || !strings.Contains(err.Error(), "another OpenCode process") {
+		t.Fatalf("the refusal claims what is not known: %v", err)
+	}
+}
+
+// B's J6, at the level of the look itself: an unreadable question list is never "no question" (the admission's own later read of the list refuses the whole call too, so only the look shows it)
+func TestTheLookDoesNotReadAnUnreadableQuestionListAsNone(t *testing.T) {
+	f := orphanFake(10 * time.Minute)
+	m := orphanManager(f)
+	defer m.Close()
+	if _, ok := m.lookForOrphan(context.Background(), f, "ses_test", f.messages); !ok {
+		t.Fatal("the fixture is not an orphan")
+	}
+	f.mu.Lock()
+	f.readErrPermission = context.DeadlineExceeded
+	f.mu.Unlock()
+	if _, ok := m.lookForOrphan(context.Background(), f, "ses_test", f.messages); ok {
+		t.Error("an unreadable question list was read as none")
+	}
+	f.mu.Lock()
+	f.readErrPermission, f.readErrStatus = nil, context.DeadlineExceeded
+	f.mu.Unlock()
+	if _, ok := m.lookForOrphan(context.Background(), f, "ses_test", f.messages); ok {
+		t.Error("an unreadable status was read as idle")
+	}
+}
