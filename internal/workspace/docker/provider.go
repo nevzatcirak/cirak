@@ -823,7 +823,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	}
 	var pxHosts []string
 	if usePx {
-		h, err := p.proxyHosts(tpl) // the allow list is the proxy's environment, checked before anything is made: there is no file for the proxy to read (review P1-1)
+		h, err := p.proxyHosts(tpl, plan) // the allow list is the proxy's environment, checked before anything is made: there is no file for the proxy to read (review P1-1)
 		if err != nil {
 			return workspace.Workspace{}, err
 		}
@@ -913,7 +913,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		body = proxyEnv(body, spec.ID)
 	}
 	if useOC {
-		body = openCodeBody(body, spec.ID)
+		body = openCodeBody(body, spec.ID, openCodeProgram(tpl))
 	}
 	if err := p.eng.CreateContainer(ctx, ContainerName(spec.ID), body); err != nil {
 		if status(err) == http.StatusNotFound {
@@ -1312,8 +1312,23 @@ func (p *Provider) prepareOpenCodeFiles(id workspace.ID, cuid uint32) (string, e
 
 // proxyHosts is the proxy's allow list: the template's hosts, with the fixed Claude hosts first when the template has the Claude harness. Every name is checked as W3 checks
 // them: one exact host name, no address literal, no wildcard.
-func (p *Provider) proxyHosts(t workspace.Template) ([]string, error) {
+func (p *Provider) proxyHosts(t workspace.Template, plan *profilePlan) ([]string, error) {
 	hosts := ProxyHosts(t)
+	if plan != nil && hasHarness(t, "opencode") { // OC-C1: the hosts of the accounts the profile holds a key for (a static table: modelhosts.go)
+		seen := map[string]bool{}
+		for _, h := range hosts {
+			seen[h] = true
+		}
+		for _, h := range AccountHosts(plan.data) {
+			if !seen[h] {
+				seen[h] = true
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	if len(hosts) == 0 { // a proxy that allows nothing is a mistake, and it exits: said before anything is made
+		return nil, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonNoModelHost}
+	}
 	for _, d := range hosts {
 		if !claudecode.ValidEgressHost(d) || egressproxy.IsLiteral(d) { // the name check lets an address through ("10.0.0.1" is a dotted name): the proxy refuses it too, and so does the list
 			return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}

@@ -247,6 +247,8 @@ const (
 	ReasonPath = "workspace_path"
 	// ADR-038 A6 TF1a: the workspace's egress proxy could not be started, so nothing of the workspace is (D106: the harness has no other way out)
 	ReasonProxy = "workspace_proxy"
+	// ReasonNoModelHost (OC-C1): the workspace's egress proxy would have an empty allow list: the template has no `egress` and the profile holds no key of a provider the Bridge knows a host of.
+	ReasonNoModelHost = "workspace_no_model_host"
 )
 
 // Error is a provider error: a code and a closed reason.

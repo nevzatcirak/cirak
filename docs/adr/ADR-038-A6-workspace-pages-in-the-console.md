@@ -129,6 +129,7 @@ The closed reasons of the provider, in the words the page and Chat both use. Eac
 | Reason | Words |
 |---|---|
 | `workspace_image` | The worker image is missing. The operator builds it once: `deploy/cirak-worker/README.md`. |
+| `workspace_no_model_host` | This workspace could reach no model: its template names no host to allow, and its profile holds no key of a provider Cirak knows the host of (OC-C1). Add the provider's key on the profile page, or name the host in the template's `egress`. |
 | `apps_volume` | The volume with Cirak's parts is missing or is not the pinned one. The operator runs `cirak workspace apps build` and pins it once. |
 | `daemon_socket`, `daemon_not_rootless` | The container daemon is not the private one Cirak needs. The operator checks the deployment (`docs/runbooks/ADR-038-A1-docker-live-check.md`). |
 | `profile_missing` | The profile this template names is gone. Open **Profiles** and make it, or pick another template. |

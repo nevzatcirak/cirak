@@ -37,8 +37,8 @@ func TestTheCountsOfTheClassesAreThoseOfTheAcceptedTable(t *testing.T) {
 	for _, c := range classes {
 		n[c.Class]++
 	}
-	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 82 || len(classes) != 134 {
-		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 82, 134", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
+	if n[ClassFree] != 15 || n[ClassSecondYes] != 38 || n[ClassSignIn5] != 82 || len(classes) != 135 {
+		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 38, 82, 135", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
 	}
 }
 

@@ -67,7 +67,7 @@ func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testin
 		`-p 127.0.0.1:5000:5000`, "sed -n '/^FROM \\${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile", "ENV CIRAK_IN_CONTAINER=1",
 		"Stage 8, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
 		// DOCKER-6 part 4: the whole way, by the README's commands
-		"bash first-install.sh --yes", "curl the four files", "setup code", "/login/password", "onboard_repository", "create_session", "undo", `= 9 ]`, "X-Cirak-Console-Action: 1", "/workspaces/$id/$1", "DOCKER-7",
+		"bash first-install.sh --yes", "curl the four files", "setup code", "/login/password", "onboard_repository", "create_session", "undo", `= 10 ]`, "X-Cirak-Console-Action: 1", "/workspaces/$id/$1", "DOCKER-7",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial text lacks %q", want)

@@ -142,6 +142,7 @@ var workspaceReasonSentences = map[string]string{
 	"workspace_export_unverified":     "Delete is blocked: the export of its files could not be verified. Nothing was removed.",
 	"workspace_sessions_not_archived": "Delete is blocked: a session of this workspace is not archived yet. Nothing was removed.",
 	"workspace_proxy":                 "The network proxy is not running. The operator restarts Cirak.",
+	"workspace_no_model_host":         "This workspace could reach no model: its template names no host to allow, and its profile holds no key of a provider Cirak knows the host of. Add the provider's key on the profile page (Connections), or name the host in the template's egress.",
 	"workspace_work_body":             workBodySentence,
 	"workspace_work_old":              workOldSentence,
 }

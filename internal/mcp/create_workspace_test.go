@@ -355,3 +355,30 @@ func (l *lockedList) CreateSession(ctx context.Context, p claudecode.CreateParam
 	l.mu.Unlock()
 	return res, err
 }
+
+// OC-C1 (ADR-038 A19 parts 3 and 4): with workspace.opencode_in_workspaces on, an OpenCode create on a templated root is refused in other words (one OpenCode agent has a container of its own: opening it by
+// itself is part 4); with it off, the old closed reason stays. A Claude Code create is not touched by the switch, and nothing is started either way.
+func TestTheOpenCodeSwitchChangesTheWordsOfTheRefusalAndNothingElse(t *testing.T) {
+	e, f, w := newWSCreateEnv(t, nil)
+	e.cc.SetOpenCodeInWorkspaces(true)
+	_, err := e.create(args{Harness: "opencode", Root: e.rootA, IdempotencyKey: "key-ws-000015"})
+	if err == nil || !strings.Contains(err.Error(), "workspace_opencode_one_agent") || strings.Contains(err.Error(), "workspace_opencode_not_wired") || codeOf(err) != "FORBIDDEN" {
+		t.Fatalf("switch on: %v", err)
+	}
+	if !strings.Contains(err.Error(), "container of its own") {
+		t.Errorf("not in plain words: %v", err)
+	}
+	if f.n() != 0 || w.n() != 0 {
+		t.Errorf("a refused create started something: %d %d", f.n(), w.n())
+	}
+	if _, err := e.create(args{Harness: "claudecode", Root: e.rootA, IdempotencyKey: "key-ws-000016"}); err != nil {
+		t.Errorf("a Claude Code create with the switch on: %v", err)
+	}
+	e.cc.SetOpenCodeInWorkspaces(false)
+	_, err = e.create(args{Harness: "opencode", Root: e.rootA, IdempotencyKey: "key-ws-000017"})
+	if err == nil || !strings.Contains(err.Error(), "workspace_opencode_not_wired") {
+		t.Errorf("switch off: %v", err)
+	}
+	var nilCfg *CreateConfig
+	nilCfg.SetOpenCodeInWorkspaces(true) // a nil config is a no-op (a read-only ingress)
+}

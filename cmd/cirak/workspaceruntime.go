@@ -48,6 +48,7 @@ var bridgeIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type workspaceRuntime struct {
 	codeRelay  bool               // workspace.code_server_exec_relay: the editor of a workspace can open (D212)
+	openCodeIn bool               // workspace.opencode_in_workspaces: OpenCode runs in a workspace's container (OC-C1)
 	provider   workspace.Provider // K8S-4: the Docker provider today; its Docker-only parts are asked by interface (workspacecaps.go)
 	registry   *workspace.Registry
 	store      *overlay.Store
@@ -266,6 +267,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		Delete:          deleteConfigOf(s),                 // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
 		UIDMap:          uidMapFor(d, s, uint32(uid)),      // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
 		CodeServer:      codeServerConfig(s),
+		OpenCode:        openCodeConfig(s), // OC-C1 (ADR-038 A19 part 3): OpenCode runs in a workspace only with workspace.opencode_in_workspaces
 		Socket:          strings.TrimPrefix(s.DockerHost, "unix://"), Filtered: s.DockerMode == workspace.DockerModeFiltered, Volume: volumeModeOf(s), DaemonUID: filteredDaemonUID(s, daemon), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
@@ -295,8 +297,17 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	ens.shortJobs = func() map[string]map[string]string { return shortJobsOf(store) }
 	ens.setShortJob = store.SetShortJob
 	ens.useStart(life.autostart) // START-23-2: the start a create_session makes is the manager's (counted, guarded, audited)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, codeRelay: codeServerConfig(s) != nil, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, codeRelay: codeServerConfig(s) != nil, openCodeIn: openCodeConfig(s) != nil, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
 		life: life}, nil
+}
+
+// openCodeConfig is the provider's OpenCode configuration (OC-C1, ADR-038 A19 part 3): nil (OpenCode in a workspace stays refused, D95 item 3) unless workspace.opencode_in_workspaces is on. The one place
+// the Bridge selects the exec relay for OpenCode.
+func openCodeConfig(s workspace.Settings) *docker.OpenCodeConfig {
+	if s.OpenCodeInWorkspaces {
+		return &docker.OpenCodeConfig{ExecRelay: true}
+	}
+	return nil
 }
 
 // codeServerConfig is the provider's code-server configuration: nil (code-server unreachable, CS1's default) unless workspace.code_server_exec_relay is on (CS2). The one place the Bridge

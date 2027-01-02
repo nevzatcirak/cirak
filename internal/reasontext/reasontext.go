@@ -282,6 +282,7 @@ var sentences = map[string]string{
 	"workspace_relay_busy":         "the workspace already holds the most connections it may (64). Close one, or try again later",
 	"workspace_code_server_start":  "code-server could not be started in the workspace. The next connection tries again; if it keeps failing, stop the workspace and start it again",
 	"workspace_path":               "this directory is inside Cirak's own state directory but is no workspace's work directory, so nothing runs there. Open the project instead",
+	"workspace_no_model_host":      "the workspace could reach no model, so nothing was started: its template names no host in egress and its profile holds no key of a provider whose host Cirak knows (anthropic, openai, openrouter, google, deepseek, opencode, opencode-go). Set a key on the profile page, or name the host in the template's egress",
 	"workspace_proxy":              "the workspace's network proxy could not be started, so nothing of the workspace was. Try again; if it keeps failing, the operator restarts Cirak",
 	// the project binding (internal/wsbind)
 	"project_name":           "not a project's name. Use a name from list_catalog's projects",

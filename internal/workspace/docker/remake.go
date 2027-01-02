@@ -263,7 +263,7 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 		body = proxyEnv(body, id)
 	}
 	if useOC {
-		body = openCodeBody(body, id)
+		body = openCodeBody(body, id, openCodeProgram(tpl))
 	}
 	return body, nil
 }

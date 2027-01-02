@@ -234,7 +234,7 @@ func TestAnInvalidHostInTheTemplateEgressRefusesTheCreateBeforeAnyContainer(t *t
 	for _, bad := range []string{"*.golang.org", "10.0.0.1", "a.example/x", "UPPER.example", "evil.example:443", ""} {
 		tpl.Egress = []string{bad}
 		r, o := newEgressRig(t, nil)
-		_, err := r.p.proxyHosts(tpl)
+		_, err := r.p.proxyHosts(tpl, nil)
 		if err == nil {
 			t.Fatalf("%q was accepted", bad)
 		}

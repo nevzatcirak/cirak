@@ -105,6 +105,7 @@ var classes = map[string]KeyClass{
 	"workspace.kubernetes.runtime_class":       {Class: ClassSignIn5, Why: "Decides how a pod is kept apart from its node."},
 	"workspace.default_template":               {Class: ClassSecondYes, Why: "Decides the ceilings and image of agent workspaces."},
 	"workspace.code_server_exec_relay":         {Class: ClassSecondYes, Why: "Opens an editor into a running workspace."},
+	"workspace.opencode_in_workspaces":         {Class: ClassSecondYes, Why: "Lets a model server run in a workspace, with its provider keys."},
 	"workspace.start_min_free_gib":             {Class: ClassFree, Why: "Raising it only refuses more; lowering it lets a start into a fuller disk: second yes under 2."},
 	"workspace.host_disk_gib":                  {Class: ClassSecondYes, Why: "Higher widens."},
 	"workspace.host_memory_mib":                {Class: ClassSecondYes, Why: "Higher widens."},
