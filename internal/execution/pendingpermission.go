@@ -136,3 +136,7 @@ func copyCount(n *int) *int {
 	c := *n
 	return &c
 }
+
+// PendingNotVerifiedNote is said with a pending question that carries no id (ASK-STUCK #3217): the Bridge could not verify the request as this run's (by default it cannot: the permission
+// incarnation is off, ADR-024 A1.1), so reply_permission is refused, but interrupt_execution refuses the run's pending questions itself before it stops the run.
+const PendingNotVerifiedNote = "a question waits and no id is offered for it here; interrupt_execution refuses it, then stops the run"
