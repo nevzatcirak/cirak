@@ -138,7 +138,7 @@ func runLive(t *testing.T, cfg map[string]any) []liveSum {
 		t.Skip("node is not installed")
 	}
 	cfg["words"] = mapWords
-	b, _ := json.Marshal(cfg)
+	b := withKinds(cfg)
 	dir := t.TempDir()
 	h := dir + "/h.js"
 	if err := os.WriteFile(h, []byte(liveNodeHarness), 0o644); err != nil {
@@ -466,5 +466,59 @@ func TestTheAgentsNotDrawnAreCountedInWordsBesideTheMap(t *testing.T) {
 	}
 	if !r[1].MoreHidden || r[1].MoreText != "" {
 		t.Errorf("nothing is left out: the line is hidden and empty (%v %q)", r[1].MoreHidden, r[1].MoreText)
+	}
+}
+
+// withKinds writes the answer of the server's one state source into a hand-made agent of a script test: the scripts decide on `kind` (FIX-3184), and the server derives it from agentStateOf; a test that
+// writes only state and waiting gets the kind those two mean (waiting, then working, else asleep). An agent that names its kind keeps it.
+func withKinds(v any) []byte {
+	b, _ := json.Marshal(v)
+	var x any
+	_ = json.Unmarshal(b, &x)
+	var walk func(any)
+	walk = func(n any) {
+		switch t := n.(type) {
+		case map[string]any:
+			if st, ok := t["state"].(string); ok && t["kind"] == nil {
+				switch {
+				case t["waiting"] == true:
+					t["kind"] = "waits"
+				case st == "working":
+					t["kind"] = "works"
+				default:
+					t["kind"] = "sleeps"
+				}
+			}
+			for _, c := range t {
+				walk(c)
+			}
+		case []any:
+			for _, c := range t {
+				walk(c)
+			}
+		}
+	}
+	walk(x)
+	out, _ := json.Marshal(x)
+	return out
+}
+
+// FIX-3184 (#3192): the map keeps no rule of its own: it decides on `kind`. An agent whose `state` says idle and `waiting` says nothing, but whose kind is "waits", is drawn yellow with a !; one whose state
+// says working and waiting is true, but whose kind is "finished", is drawn still (B's probe: lovelace read "finished" on the map and "waits" on Home).
+func TestTheMapDecidesOnTheKindAndNotOnStateOrWaiting(t *testing.T) {
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(
+		mapAgent("api", "lovelace", "idle", mapAg{"kind": "waits"}),
+		mapAgent("api", "curie", "working", mapAg{"kind": "finished", "waiting": true}))}}})
+	s := r[0]
+	by := map[string]int{}
+	for i, l := range s.Links {
+		by[l.Href] = i
+	}
+	l, c := s.Links[by["/projects/api/main/lovelace"]], s.Links[by["/projects/api/main/curie"]]
+	if l.Ring != "visible" || l.RingStroke != "var(--attention)" || l.Bang != "!" {
+		t.Errorf("kind waits is not drawn yellow with a !: %+v", l)
+	}
+	if c.Ring != "hidden" || c.Bang != "" {
+		t.Errorf("kind finished is drawn as if it worked or waited: %+v", c)
 	}
 }

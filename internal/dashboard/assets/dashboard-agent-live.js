@@ -53,7 +53,7 @@
     r.li.appendChild(r.tm); r.li.appendChild(r.sp); return r;
   }
   function paint() {
-    var on = L.on(a), w = L.run(a), yel = !!a.waiting, c = w && a.current, line = words(on);
+    var on = L.on(a), w = L.run(a), yel = a.kind === 'waits', c = w && a.current, line = words(on);
     root.hidden = !on && !line && !a.tests_failed;
     g('al-red').hidden = !a.tests_failed; g('al-red').textContent = a.tests_failed ? t('tests.red') : '';
     g('al-map').hidden = !on; g('al-now').hidden = !on; g('al-latest').hidden = !on || !a.steps.length;
@@ -77,7 +77,7 @@
     S.forEach(function (r) { L.mv(r, c && of(c.kind) === r.k ? c : null, now); });
   }
   function loop(now) { raf = 0; frame(now); if (!doc.hidden && !L.still && a && L.run(a)) { raf = window.requestAnimationFrame(loop); } }
-  function busy() { return a && a.state === 'working' ? 2000 : 30000; }
+  function busy() { return a && a.kind === 'works' ? 2000 : 30000; }
   function render(m) {
     a = null;
     ((m && m.agents) || []).forEach(function (x) { if (x.href === href) { a = x; } });

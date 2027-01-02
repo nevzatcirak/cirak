@@ -109,15 +109,14 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil {
 			m = d.withHomeRows(ctx, m)
-			waits := waitingSessions(rows)
+			waits, swaits := waitingAgents(m, d.now()), waitingSessions(rows)
 			for _, p := range m.Rows {
 				if !projectName(p.Name) {
 					continue
 				}
 				for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 					for _, a := range ws.Agents {
-						v := d.liveAgentOf(ctx, p.Name, ws, a)
-						v.Waiting = waits[a.Session]
+						v := d.liveAgentOf(ctx, p.Name, ws, a, agentWaits(waits, swaits, p.Name, ws.Name, a))
 						all = append(all, v)
 					}
 				}
@@ -145,10 +144,13 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 	return body, err
 }
 
-func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorkspaceRow, a ProjectAgentRow) liveAgent {
+// liveAgentOf draws one agent; waits is agentWaits' answer, the same Home and the agent's page ask. Kind is the one state; Waiting is derived from it, and State ("working", "idle", "stopped") only says
+// what the workspace does for the scripts that still print it: the map decides on Kind.
+func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorkspaceRow, a ProjectAgentRow, waits bool) liveAgent {
 	v := liveAgent{Project: project, Workspace: ws.Name, Agent: a.Name, Href: agentHref(project, ws.Name, a.Name), Tool: "claudecode", Machine: d.liveMachine, Counts: map[string]int{}, Steps: []liveStep{}, last: a.LastRun, working: a.Running}
 	v.Face, v.Letter = agentFace(a.Name)
-	v.Kind = string(stateOfAgent(langFrom(ctx), a, ws, false, d.now()).Kind)
+	st := stateOfAgent(langFrom(ctx), a, ws, waits, d.now())
+	v.Kind, v.Waiting = string(st.Kind), st.Kind == StateWaits
 	switch {
 	case a.Running:
 		v.State = "working"
@@ -282,8 +284,8 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 			name = "OpenCode"
 		}
 		v := liveAgent{Project: "OpenCode", Agent: name, Href: href, Letter: "OC", Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
-		v.Waiting = waitsForAPerson(r.State, r.Archived)                                                                 // the one rule of "waits for you" (Home's, and the Claude Code rows'): a permission and a question both
-		v.Kind = string(stateOfSession(i18n.EN, sessionRow{State: r.State, Archived: r.Archived}, v.last, d.now()).Kind) // the kind is a closed word: the language does not matter
+		st := stateOfSession(i18n.EN, sessionRow{State: r.State, Archived: r.Archived}, v.last, d.now()) // the kind is a closed word: the language does not matter
+		v.Kind, v.Waiting = string(st.Kind), st.Kind == StateWaits
 		switch r.State {
 		case "running", "waiting_for_permission": // a run that waits for a permission works and waits
 			v.State, v.working = "working", true

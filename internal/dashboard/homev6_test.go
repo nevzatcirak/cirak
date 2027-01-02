@@ -52,7 +52,7 @@ func TestEveryPageAsksTheSameStateForTheSameAgents(t *testing.T) {
 			t.Errorf("%s: stateOfAgent %s, want %s", a.Name, got, want)
 		}
 		// 2. the live map's JSON
-		if got := d.liveAgentOf(context.Background(), "web", ws, a).Kind; got != string(want) {
+		if got := d.liveAgentOf(context.Background(), "web", ws, a, false).Kind; got != string(want) {
 			t.Errorf("%s: the JSON says %q, want %s", a.Name, got, want)
 		}
 		// 3. Home: the list of its state, and once
@@ -179,5 +179,50 @@ func TestEmptyHomeSaysInOneSentenceHowToStart(t *testing.T) {
 	b := v6Home(t, &fakeSource{}, ProjectPagesModel{})
 	if !strings.Contains(b, "No agent yet. Start one from Chat.") {
 		t.Error("the empty state has no sentence")
+	}
+}
+
+// B's probe of #3192: an agent with a pending request of Chat (lovelace) or an open permission of its session (curie) reads "waits" on Home, on the live map, on the agent's page and in the list of the
+// frame; before the fix the map said "finished" and the page said nothing of the request.
+func TestAnAgentThatWaitsOnARequestOrAPermissionWaitsOnEveryPage(t *testing.T) {
+	m := v6Model()
+	m.Rows[0].Workspaces[0].Agents = append(m.Rows[0].Workspaces[0].Agents, ProjectAgentRow{Name: "curie", Directory: "/work/curie", Title: "Tidy the tests", Session: "ses_curie", LastRun: v6Clock.Add(-time.Hour)})
+	for i := range m.Rows[0].Workspaces[0].Agents {
+		if m.Rows[0].Workspaces[0].Agents[i].Name == "lovelace" {
+			m.Rows[0].Workspaces[0].Agents[i].Session = "ses_love"
+		}
+	}
+	ask := askAt("pending", "Add the widget")
+	ask.Project, ask.Workspace, ask.Agent = "web", "main", "lovelace"
+	ask.At, ask.Expires = v6Clock.Add(-time.Minute).Format(time.RFC3339), v6Clock.Add(29*time.Minute).Format(time.RFC3339)
+	m.Merges = []ProjectMergeAsk{ask}
+	src := &fakeSource{rows: []Session{{Harness: "claudecode", ID: "ses_curie", Title: "Tidy the tests", Root: "/work/curie", State: "waiting_for_permission", LastActivity: v6Clock}}}
+	h := NewHandlerOptions(src, nil, Options{Now: func() time.Time { return v6Clock }, Projects: quietPages{list: m, one: m}, Live: agentLiveBoard("")})
+	home := fitGet(h, "/")
+	live := fitGet(h, liveRoute)
+	for _, who := range []string{"lovelace", "curie"} {
+		if !regexp.MustCompile(`"agent":"`+who+`"[^}]*?"kind":"waits"`).MatchString(live) && !regexp.MustCompile(`"kind":"waits"[^}]*?"agent":"`+who+`"`).MatchString(live) {
+			if !strings.Contains(live, `"agent":"`+who+`"`) {
+				t.Fatalf("%s is not on the map: %.400s", who, live)
+			}
+			i := strings.Index(live, `"agent":"`+who+`"`)
+			seg := live[i:]
+			if j := strings.Index(seg[1:], `"project"`); j > 0 {
+				seg = seg[:j]
+			}
+			if !strings.Contains(seg, `"kind":"waits"`) || !strings.Contains(seg, `"waiting":true`) {
+				t.Errorf("%s: the map does not say waits: %s", who, seg)
+			}
+		}
+		if !strings.Contains(home[strings.Index(home, `class="hm"`):strings.Index(home, `<div class="hrest">`)], "<b class=\"one\">"+displayName(who)+"</b>") {
+			t.Errorf("%s does not wait on Home", who)
+		}
+		page := fitGet(h, "/projects/web/main/"+who)
+		if !strings.Contains(page, `<p class="agent-state">Waiting for you`) {
+			t.Errorf("%s: the agent's page does not say it waits", who)
+		}
+	}
+	if c := strings.Count(home, "2 things wait for you"); c == 0 && !strings.Contains(home, "wait") {
+		t.Error("Home's title says nothing of who waits")
 	}
 }

@@ -8,13 +8,19 @@ import (
 )
 
 // V6-1 (D265, docs/design/console-v6 rule 2): ONE source of state for an agent, whatever harness it is of. Four states: it waits for the person, it works, it is finished (a failure is a finished run with its
-// reason), it sleeps. When the source could not be read the state is not guessed: it is "no answer since 23:29". Home, the live map, the agent's page, the projects, the history and the JSON twin ask
-// agentStateOf and nothing else. Before V6-1 these places had a rule of their own (each is now a caller):
-//   - home.go agentStateWord (the word of a row), homeAgents (Running / LastRun today), homeTable (rank by Running / workspace state), homeQuiet (Last / Ready);
-//   - home.go waitsForAPerson (an OpenCode session's permission or question: a caller through stateOfSession);
-//   - views.go normSessionState, workspaces_list.go wsWord / workspaceStateOf, projects.go projectStateText, projects_agents.go workspaceWords, overview.go overviewBuckets.
-// The last group still counts sessions and workspaces for the pages that are not redrawn yet (V6-2 and later move them); they do not decide an agent's state. homeAgents, homeQuiet and homeTable
-// (the builders of the old Home blocks) are no longer drawn by any page; they stay only because tests of the job words read them, and go with those tests in V6-2.
+// reason), it sleeps. When the source could not be read the state is not guessed: it is "no answer since 23:29". Who waits is ONE answer too (agentWaits: a request of Chat, a permission or a question).
+//
+// Who asks it today (FIX-3184, #3192): Home (buildHomeV6), the live map's JSON (`kind`, and `waiting` derived from it; dashboard-live.js and dashboard-agent-live.js decide on `kind` and keep no rule of
+// their own), the agent's page (agentpage.go: the decision "waits" / "works" / finished; the words "Working for 14 minutes" and "Idle, last ran ..." are still its own sentences), the list of the
+// agents' frame (agentframe.go), and the old state word of the pages that are not redrawn (agentStateWord).
+//
+// What is NOT moved yet and is left for V6-2 and later (it reads the model's flags a.Running / a.Waiting directly, and does not ask agentStateOf): projects.go (the project row's line, around the
+// count of who waits and who works), projects_agents.go (the agent rows of a project page: State "Running"/"Idle", Waits, Right), workspaces_list.go (wsWord / workspaceStateOf, the workspace's own
+// state), views.go normSessionState (the session list's chip) and overview.go overviewBuckets. The old Home builders homeAgents, homeQuiet and homeTable are no longer drawn by any page; they stay only
+// because tests of the job words read them, and go with those tests in V6-2.
+//
+// A limit: sameDay compares the UTC day, so "finished today" and "sleeps" turn over at 00:00 UTC, not at the person's midnight. Taking the person's zone is TRUTH-1's (#3185) work for History; this
+// function will take its clock from there when it lands.
 
 // AgentStateKind is the closed set of the four states and the unknown one.
 type AgentStateKind string
@@ -75,6 +81,12 @@ func sameDay(a, b time.Time) bool {
 	return a.UTC().Format("2006-01-02") == b.UTC().Format("2006-01-02")
 }
 
+// agentWaits is the one answer to "does a person have to answer this agent": a request of Chat waits on it (waitingAgents) or its session asks a permission or a question (waitingSessions).
+// Home, the live map and the agent's page all ask it, with the same two sets.
+func agentWaits(merge, session map[string]bool, project, workspace string, a ProjectAgentRow) bool {
+	return merge[agentKey(project, workspace, a.Name)] || (a.Session != "" && session[a.Session])
+}
+
 // stateOfAgent is the adapter of a Claude Code agent (a workspace's agent of the projects source).
 func stateOfAgent(l i18n.Lang, a ProjectAgentRow, ws ProjectWorkspaceRow, waits bool, now time.Time) AgentState {
 	return agentStateOf(l, AgentStateIn{
@@ -98,6 +110,9 @@ func stateOfSession(l i18n.Lang, r sessionRow, lastAnswer time.Time, now time.Ti
 		in.Failed = true
 	case "unknown":
 		in.Unreadable = true
+	case "idle":
+		// idle is the session's word for "nothing runs now", not a proof that a run ended: it is finished when the last activity is from today and asleep when it is from an earlier day (agentStateOf's
+		// last rule), which is what every idle session came to before this case was written
 	case "completed", "interrupted":
 		// finished today or asleep by the day of the last activity
 	}

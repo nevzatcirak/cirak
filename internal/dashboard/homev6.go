@@ -67,14 +67,19 @@ func v6Title(l i18n.Lang, works, waits int) string {
 // buildHomeV6 reads the agents of the projects source and the sessions that belong to no agent and sorts every one into the list of its state. An agent that is in a session row too is one row.
 func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionRow, m ProjectPagesModel, waitsTotal int, now time.Time) homeV6 {
 	var all []v6Row
-	waits := waitingAgents(m, now)
+	waits, swaits := waitingAgents(m, now), map[string]bool{}
+	for _, s := range sessions {
+		if waitsForAPerson(s.State, s.Archived) {
+			swaits[s.ID] = true
+		}
+	}
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
 		}
 		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 			for _, a := range ws.Agents {
-				st := stateOfAgent(l, a, ws, waits[agentKey(p.Name, ws.Name, a.Name)], now)
+				st := stateOfAgent(l, a, ws, agentWaits(waits, swaits, p.Name, ws.Name, a), now)
 				r := v6Row{Name: displayName(a.Name), Where: p.Name, Href: agentHref(p.Name, ws.Name, a.Name), Kind: st.Kind, Running: a.Running, at: a.LastRun}
 				r.FaceSrc, r.Letter = agentFace(a.Name)
 				if t := agentJob(a); t != "" {

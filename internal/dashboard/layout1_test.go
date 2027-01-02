@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -273,5 +274,32 @@ func TestAnAgentsActionsStandInItsHeadAndTheFilledOneIsGoOnInChat(t *testing.T) 
 	tab := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
 	if strings.Count(tab, `class="agent-acts"`) != 1 || strings.Contains(tab, `<header class="agent-head">`) {
 		t.Error("the Changes tab has its one footer at the end and no agent head")
+	}
+}
+
+// V6-1 (#3179, FIX-3184 P3-1): v6.css has its own cap (24 KiB; it is about 17 KB, of which the old look.css content still stands at its end until the pages are redrawn), and every page's head ends with
+// the link to /v6.css, after every other style sheet.
+func TestV6CSSHasItsOwnCapAndEveryTemplateLinksItLast(t *testing.T) {
+	css := mustAsset(t, "assets/v6.css")
+	if len(css) > 24*1024 {
+		t.Errorf("v6.css is %d bytes, over its 24 KiB cap", len(css))
+	}
+	files, _ := filepath.Glob("*.go")
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, _ := os.ReadFile(f)
+		for _, part := range strings.Split(string(src), "</head>")[:max(0, strings.Count(string(src), "</head>"))] {
+			n++
+			i := strings.LastIndex(part, `<link rel="stylesheet"`)
+			if i < 0 || !strings.HasPrefix(part[i:], `<link rel="stylesheet" href="/v6.css">`) {
+				t.Errorf("%s: a head does not end with the link to /v6.css", f)
+			}
+		}
+	}
+	if n < 16 {
+		t.Errorf("only %d heads found, want at least 16", n)
 	}
 }

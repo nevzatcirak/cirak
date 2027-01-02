@@ -189,7 +189,7 @@ func runAgentLive(t *testing.T, cfg map[string]any) []agentLiveSum {
 		t.Skip("node is not installed")
 	}
 	cfg["words"] = agentLiveWords
-	b, _ := json.Marshal(cfg)
+	b := withKinds(cfg)
 	h := t.TempDir() + "/h.js"
 	if err := os.WriteFile(h, []byte(agentLiveHarness), 0o644); err != nil {
 		t.Fatal(err)
