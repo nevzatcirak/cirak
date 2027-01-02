@@ -199,7 +199,7 @@ const agentStoryTemplates = `{{define "agentstory"}}<div class="ag2">` + agentSt
 </div>{{end}}
 {{define "astory"}}{{with .Story}}<section class="asteps" id="asteps" aria-labelledby="h-did"><div class="sec"><h2 id="h-did">{{t $.Lang "as.h"}}</h2><span>{{tn $.Lang "as.count" .Total}}</span><button class="act" type="button" id="as-all" hidden>{{t $.Lang "as.all"}}</button></div>
 {{if .Steps}}<button type="button" class="btn" id="as-new" role="status" hidden data-new="{{t $.Lang "as.new"}}" data-new1="{{t $.Lang "as.new.one"}}"></button>
-<ol id="as-list"{{with index .Steps 0}}{{if .WhenISO}} data-newest="{{.WhenISO}}"{{end}}{{end}}>
+<ol id="as-list" data-yday="{{t $.Lang "day.yesterday"}}"{{with index .Steps 0}}{{if .WhenISO}} data-newest="{{.WhenISO}}"{{end}}{{end}}>
 {{range .Steps}}{{if .Day}}<li class="as-day">{{.Day}}</li>{{end}}<li data-st="{{.Station}}" data-item="{{.Item}}"{{if .WhenISO}} data-key="{{.Key}}"{{end}}{{if .Failed}} class="bad"{{end}}>{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="">{{.When}}</time>{{else}}<span></span>{{end}}<div class="as-m"><span class="as-t">{{.Title}}</span>{{with .Sentence}}<p class="as-say">{{.}}</p>{{end}}</div><span class="as-d">{{.Dur}}</span>{{if .OpenHref}}<a class="as-io" href="{{.OpenHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "as.open"}}</a>{{end}}</li>
 {{end}}</ol>{{else}}<p class="soft">{{t $.Lang "as.none"}}</p>{{end}}
 {{if .Partial}}<p class="label">{{t $.Lang "as.partial"}}</p>{{end}}{{with .Older}}<p><a class="act" href="{{.}}">{{t $.Lang "as.whole"}}</a></p>{{end}}</section>{{end}}{{end}}

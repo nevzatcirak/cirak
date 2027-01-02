@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // ADR-041 T3 (D86 item 1, Q2, Q6): the per-item route of the transcript page,
@@ -120,6 +122,7 @@ func (d *dash) transcriptPartPage(w http.ResponseWriter, r *http.Request, harnes
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 	defer cancel()
+	l := d.topBarFor(ctx, "sessions").Lang // the page is in the language of the console it is opened from (B's P3-2 of #3244)
 	parts := []string{part}
 	if part == TranscriptPartBoth {
 		parts = []string{TranscriptPartInput, TranscriptPartOutput}
@@ -138,7 +141,7 @@ func (d *dash) transcriptPartPage(w http.ResponseWriter, r *http.Request, harnes
 			http.Error(w, unavailableText, http.StatusServiceUnavailable)
 			return
 		}
-		views = append(views, d.partView(harness, id, item, one, p))
+		views = append(views, d.partView(l, harness, id, item, one, p))
 	}
 	if part == TranscriptPartBoth {
 		if !views[0].Known && !views[1].Known {
@@ -168,20 +171,20 @@ func dropCutRun(s string) string {
 }
 
 // partView is the page's view of one part: the tool's name cleaned and redacted, the text cleaned, redacted and cut at 4 KiB.
-func (d *dash) partView(harness, id, item, part string, p TranscriptPart) *trPartView {
+func (d *dash) partView(l i18n.Lang, harness, id, item, part string, p TranscriptPart) *trPartView {
 	tool, _ := capBytes(cleanTranscriptText(p.Tool), 4*trPartToolRunes)
 	tool, _ = d.red.Redact(tool)
 	tool = truncRunes(tool, trPartToolRunes)
 	if tool == "" {
-		tool = "tool"
+		tool = l.T("part.tool")
 	}
-	label := "Output"
+	label := l.T("part.output")
 	if part == TranscriptPartInput {
-		label = "Input"
+		label = l.T("part.input")
 	}
 	v := &trPartView{BackHref: transcriptHref(harness, id), ID: truncRunes(id, 128), Item: item, PartLabel: label, Known: p.Tool != "" || p.Recorded,
-		Heading: label + " of a " + tool + " call", Recorded: p.Recorded,
-		Note: "Shown on request only, never inside the transcript page. Masking is best effort (known credential shapes and e-mail addresses); the 4 KiB cap is the limit."}
+		Heading: l.T("part.heading", label, tool), Recorded: p.Recorded,
+		Note: l.T("part.note")}
 	if p.Recorded {
 		v.Text, v.Cut = d.partText(p.Text)
 	}

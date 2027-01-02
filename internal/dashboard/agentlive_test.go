@@ -119,13 +119,16 @@ class E {
 const ids = {};
 for (const id of ['agent-live', 'al-svg', 'al-map', 'al-now', 'al-count', 'al-red', 'al-latest', 'al-feed', 'live-words']) { ids[id] = new E(id === 'al-svg' ? 'svg' : 'x'); }
 ids['agent-live'].setAttribute('data-href', '/projects/api/main/hopper'); ids['agent-live'].hidden = true;
-if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].getBoundingClientRect = () => ({ top: listTop }); ids['as-list'].scrollIntoView = () => { scrolledTo++; }; ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); if (r !== 'heading') li.setAttribute('data-st', r.st || r); if (r.key) li.setAttribute('data-key', r.key); ids['as-list'].appendChild(li); });
+if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].getBoundingClientRect = () => ({ top: listTop }); ids['as-list'].scrollIntoView = () => { scrolledTo++; }; ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); if (r !== 'heading') li.setAttribute('data-st', r.st || r); if (r.key) li.setAttribute('data-key', r.key); if (r.at) { const tm = new E('time'); tm.setAttribute('datetime', r.at); li.appendChild(tm); } if (r === 'heading') li.className = 'as-day'; ids['as-list'].appendChild(li); });
+  ids['as-list'].setAttribute('data-yday', 'Yesterday'); if (cfg.tz) process.env.TZ = cfg.tz;
   ids['as-new'] = new E('button'); ids['as-new'].hidden = true; ids['as-new'].setAttribute('data-new', '{0} new steps'); ids['as-new'].setAttribute('data-new1', '1 new step'); }
 ids['live-words'].textContent = JSON.stringify(cfg.words);
-const docLs = {}; const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener(t, f) { (docLs[t] = docLs[t] || []).push(f); } };
+const locales = []; const oldLT = Date.prototype.toLocaleTimeString; Date.prototype.toLocaleTimeString = function (l, o) { locales.push(l); return oldLT.call(this, l, o); };
+const docLs = {}; const document = { documentElement: { lang: cfg.lang || 'en' }, getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener(t, f) { (docLs[t] = docLs[t] || []).push(f); } };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
 let listTop = 2000, scrolledTo = 0; const window = { innerHeight: 800, cirakDash: D, localStorage: { getItem() { throw new Error('the agent page keeps no choice'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
-for (const f of ['assets/dashboard-live.js', 'assets/dashboard-agent-live.js']) { new Function('window', 'document', 'setTimeout', fs.readFileSync(f, 'utf8'))(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }); }
+for (const f of ['assets/dashboard-live.js', 'assets/dashboard-agent-live.js']) { const RD = Date; const FD = function (...a) { return a.length ? new RD(...a) : new RD(Date.parse(cfg.now || '2026-12-31T12:00:00Z')); }; FD.prototype = RD.prototype; FD.now = () => Date.parse(cfg.now || '2026-12-31T12:00:00Z'); FD.parse = RD.parse; FD.UTC = RD.UTC;
+  new Function('window', 'document', 'setTimeout', 'Date', fs.readFileSync(f, 'utf8'))(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }, FD); }
 function summary() {
   const svg = ids['al-svg'], out = { frozen: Object.isFrozen(window.cirakLive), red: ids['al-red'].textContent, redHidden: ids['al-red'].hidden, rootHidden: ids['agent-live'].hidden, mapHidden: ids['al-map'].hidden, nowHidden: ids['al-now'].hidden, latestHidden: ids['al-latest'].hidden, now: ids['al-now'].textContent, count: ids['al-count'].textContent,
     poll: polls.length ? polls[polls.length - 1].base : 0, pollNow: polls.length ? !!polls[polls.length - 1].now : null, polls: polls.length, rafs: rafs.length, stations: [], dots: [], nets: 0, ring: null, bang: '', feed: [], ns: '' };
@@ -143,7 +146,7 @@ function summary() {
   out.rings = []; svg.walk(e => { if (e.tag === 'circle' && e.at.r === '26') out.rings.push(e.at.visibility); });
   out.lines = []; svg.walk(e => { if (e.tag === 'line') out.lines.push(e.at.stroke); });
   ids['al-feed'].kids.forEach(li => out.feed.push({ text: li.textContent, bad: li.className === 'live-bad', id: li.id_ }));
-  if (ids['as-list']) { out.rows = ids['as-list'].kids.map(li => ({ st: li.getAttribute('data-st'), hidden: li.hidden, text: li.textContent })); out.scrolled = scrolledTo; out.newHidden = ids['as-new'].hidden; out.newText = ids['as-new'].textContent; }
+  if (ids['as-list']) { out.locales = locales.slice(); out.rows = ids['as-list'].kids.map(li => ({ st: li.getAttribute('data-st'), hidden: li.hidden, text: li.textContent, cls: li.className })); out.scrolled = scrolledTo; out.newHidden = ids['as-new'].hidden; out.newText = ids['as-new'].textContent; }
   return out;
 }
 const results = [];
@@ -184,7 +187,9 @@ type agentLiveSum struct {
 		St     string
 		Hidden bool
 		Text   string
+		Cls    string
 	}
+	Locales   []string
 	NewHidden bool
 	Scrolled  int
 	NewText   string

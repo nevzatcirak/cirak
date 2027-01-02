@@ -1080,5 +1080,16 @@
  "as.new": "{0} yeni adım",
  "as.new.one": "1 yeni adım",
  "as.open": "Aç",
- "as.earlier": "Önceki işler"
+ "as.earlier": "Önceki işler",
+ "part.input": "Girdi",
+ "part.output": "Çıktı",
+ "part.heading": "Bir {1} çağrısının {0}",
+ "part.back": "Kayda dön",
+ "part.item": "adım",
+ "part.ofsession": "oturum",
+ "part.note": "Yalnızca istenince gösterilir, kayıt sayfasının içinde asla. Gizleme elden geldiğince yapılır (bilinen kimlik bilgisi biçimleri ve e-posta adresleri); 4 KiB sınırı kesindir.",
+ "part.cut": "{0} 4 KiB'ta kesildi.",
+ "part.nocut": "Kesilecek boşluk ya da satır sonu yok; bu yüzden hiçbiri gösterilmiyor.",
+ "part.none": "{0} kaydedilmemiş: Bridge'in geçmiş deposunda bu araç çağrısı için yok.",
+ "part.tool": "araç"
 }

@@ -389,15 +389,15 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </aside>{{end}}</div>
 </section>{{end}}{{with .TranscriptPart}}<section class="transcript-part cards" aria-labelledby="h-main">
 <h1 id="h-main">{{.Heading}}</h1>
-<p class="links"><a href="{{.BackHref}}">Back to the transcript</a> <span class="label">item <code>{{.Item}}</code> of session <code>{{.ID}}</code></span></p>
+<p class="links"><a href="{{.BackHref}}">{{t $.Lang "part.back"}}</a> <span class="label">{{t $.Lang "part.item"}} <code>{{.Item}}</code> {{t $.Lang "part.ofsession"}} <code>{{.ID}}</code></span></p>
 <div class="card">
 <p class="label">{{.Note}}</p>
 {{if .Recorded}}<pre class="msg-text" id="tr-part-text">{{.Text}}</pre>
-{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+{{if .Cut}}<p class="label">{{t $.Lang "part.cut" .PartLabel}}{{if not .Text}} {{t $.Lang "part.nocut"}}{{end}}</p>{{end}}{{else}}<p>{{t $.Lang "part.none" .PartLabel}}</p>{{end}}
 </div>
 {{with .Also}}<h2>{{.Heading}}</h2><div class="card">
 {{if .Recorded}}<pre class="msg-text">{{.Text}}</pre>
-{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+{{if .Cut}}<p class="label">{{t $.Lang "part.cut" .PartLabel}}{{if not .Text}} {{t $.Lang "part.nocut"}}{{end}}</p>{{end}}{{else}}<p>{{t $.Lang "part.none" .PartLabel}}</p>{{end}}
 </div>{{end}}
 </section>{{end}}
 {{if .BackHref}}<p><a href="{{.BackHref}}">Back to the session</a></p>{{end}}
