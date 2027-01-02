@@ -134,7 +134,7 @@ func TestFit3TheFilesAreInTheTextFontAndTheSmallWordsAre15px(t *testing.T) {
 		}
 	}
 	did := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi")
-	if !strings.Contains(did, `<ul class="hrows agent-rows" aria-label="What it did">`) || !strings.Contains(did, `<div class="agent-job"><p class="label">Its job, from Chat, <time`) {
-		t.Error("the steps or the job label are not of the 15 px rule")
+	if !strings.Contains(did, `<div class="agent-job"><p class="label">Its job, from Chat, <time`) { // V6-2b: the steps are the list "Step by step"; the old fold of tallies is gone
+		t.Error("the job label is not of the 15 px rule")
 	}
 }

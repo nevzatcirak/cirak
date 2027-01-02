@@ -28,12 +28,13 @@ func agentLiveBoard(model string) *stepsSource {
 func TestTheAgentsOwnLiveMapStandsUnderItsJobAboveWhatItDid(t *testing.T) {
 	b := fit2Get(t, fit2Source(wideModel()), wideProjects(), Options{Live: agentLiveBoard(""), LiveMachine: "box-1"}, "/projects/login-keycloak/main/kindi")
 	wantAll(t, "the agent's page", b,
-		`<section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="/projects/login-keycloak/main/kindi" hidden>`,
+		`<section id="agent-live" class="live agent-live" aria-label="Live map of Kindi" data-href="/projects/login-keycloak/main/kindi" hidden>`,
 		`<svg id="al-svg" viewBox="-30 -36 420 418" role="group"`,
 		`<script type="application/json" id="live-words">`,
-		`<p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p>`,
+		`<p id="al-now"></p><p id="al-red" class="label live-bad" hidden></p>`,
 		`<link rel="stylesheet" href="/dashboard-live.css">`)
-	order := []string{`<header class="agent-head">`, `Its job, from Chat`, `id="agent-live"`, `id="al-feed"`, `What it said last`, `class="arun"`, `<aside class="agent-aside"`}
+	wantNone(t, "the page of one line", b, `id="al-feed"`, `id="al-count"`, `id="al-latest"`, ">Latest<") // V6-2b: under the map nothing but the step of now; the steps are under it
+	order := []string{`<header class="agent-head">`, `Its job, from Chat`, `id="agent-live"`, `id="asteps"`, `<aside class="ag2-aside"`, `class="ag2-earlier"`}
 	last := -1
 	for _, o := range order {
 		i := strings.Index(b, o)
@@ -110,7 +111,7 @@ class E {
   setAttribute(k, v) { this.at[k] = String(v); } getAttribute(k) { return k in this.at ? this.at[k] : null; }
   appendChild(c) { if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; this.kids.push(c); return c; } removeChild(c) { this.kids = this.kids.filter(x => x !== c); c.parent = null; return c; }
   insertBefore(c, ref) { if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; const i = ref ? this.kids.indexOf(ref) : -1; if (i < 0) this.kids.push(c); else this.kids.splice(i, 0, c); return c; }
-  get children() { return this.kids; } get parentNode() { return this.parent; } get firstChild() { return this.kids[0] || null; }
+  get children() { return this.kids; } get parentNode() { return this.parent; } get firstChild() { return this.kids[0] || null; } get lastChild() { return this.kids[this.kids.length - 1] || null; }
   set textContent(v) { this.kids = []; this._t = String(v); } get textContent() { return this.kids.length ? this.kids.map(k => k.textContent).join('') : this._t; }
   addEventListener(t, f) { (this.ls[t] = this.ls[t] || []).push(f); }
   walk(f) { f(this); this.kids.forEach(k => k.walk(f)); }
@@ -118,12 +119,12 @@ class E {
 const ids = {};
 for (const id of ['agent-live', 'al-svg', 'al-map', 'al-now', 'al-count', 'al-red', 'al-latest', 'al-feed', 'live-words']) { ids[id] = new E(id === 'al-svg' ? 'svg' : 'x'); }
 ids['agent-live'].setAttribute('data-href', '/projects/api/main/hopper'); ids['agent-live'].hidden = true;
-if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); li.setAttribute('data-st', r); ids['as-list'].appendChild(li); });
+if (cfg.list) { ids['as-list'] = new E('ol'); ids['as-list'].getBoundingClientRect = () => ({ top: listTop }); ids['as-list'].scrollIntoView = () => { scrolledTo++; }; ids['as-list'].setAttribute('data-newest', cfg.list.newest); cfg.list.rows.forEach(r => { const li = new E('li'); li.setAttribute('data-st', r.st || r); if (r.key) li.setAttribute('data-key', r.key); ids['as-list'].appendChild(li); });
   ids['as-new'] = new E('button'); ids['as-new'].hidden = true; ids['as-new'].setAttribute('data-new', '{0} new steps'); ids['as-new'].setAttribute('data-new1', '1 new step'); }
 ids['live-words'].textContent = JSON.stringify(cfg.words);
 const docLs = {}; const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener(t, f) { (docLs[t] = docLs[t] || []).push(f); } };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
-let scrollY = 0; const window = { get pageYOffset() { return scrollY; }, scrollTo() { scrollY = 0; }, cirakDash: D, localStorage: { getItem() { throw new Error('the agent page keeps no choice'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
+let listTop = 2000, scrolledTo = 0; const window = { innerHeight: 800, cirakDash: D, localStorage: { getItem() { throw new Error('the agent page keeps no choice'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
 for (const f of ['assets/dashboard-live.js', 'assets/dashboard-agent-live.js']) { new Function('window', 'document', 'setTimeout', fs.readFileSync(f, 'utf8'))(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }); }
 function summary() {
   const svg = ids['al-svg'], out = { frozen: Object.isFrozen(window.cirakLive), red: ids['al-red'].textContent, redHidden: ids['al-red'].hidden, rootHidden: ids['agent-live'].hidden, mapHidden: ids['al-map'].hidden, nowHidden: ids['al-now'].hidden, latestHidden: ids['al-latest'].hidden, now: ids['al-now'].textContent, count: ids['al-count'].textContent,
@@ -142,13 +143,13 @@ function summary() {
   out.rings = []; svg.walk(e => { if (e.tag === 'circle' && e.at.r === '26') out.rings.push(e.at.visibility); });
   out.lines = []; svg.walk(e => { if (e.tag === 'line') out.lines.push(e.at.stroke); });
   ids['al-feed'].kids.forEach(li => out.feed.push({ text: li.textContent, bad: li.className === 'live-bad', id: li.id_ }));
-  if (ids['as-list']) { out.rows = ids['as-list'].kids.map(li => ({ st: li.getAttribute('data-st'), hidden: li.hidden, text: li.textContent })); out.newHidden = ids['as-new'].hidden; out.newText = ids['as-new'].textContent; }
+  if (ids['as-list']) { out.rows = ids['as-list'].kids.map(li => ({ st: li.getAttribute('data-st'), hidden: li.hidden, text: li.textContent })); out.scrolled = scrolledTo; out.newHidden = ids['as-new'].hidden; out.newText = ids['as-new'].textContent; }
   return out;
 }
 const results = [];
 for (const step of cfg.steps) {
   if (step.render !== undefined) { polls[polls.length - 1].render(step.render); }
-  if (step.scroll !== undefined) { scrollY = step.scroll; }
+  if (step.top !== undefined) { listTop = step.top; }
   if (step.station !== undefined) { let i = -1; ids['al-svg'].walk(e => { if (e.tag === 'circle' && e.at.r === '22') { i++; if (i === step.station) for (const f of e.ls.click || []) f(); } }); }
   if (step.click !== undefined) { for (const f of ids[step.click].ls.click || []) f(); }
   if (step.hide !== undefined) { document.hidden = step.hide; if (!step.hide) { for (const f of docLs.visibilitychange || []) f(); } }
@@ -185,6 +186,7 @@ type agentLiveSum struct {
 		Text   string
 	}
 	NewHidden bool
+	Scrolled  int
 	NewText   string
 }
 
@@ -418,9 +420,10 @@ func TestAnAgentThatWaitsSaysSoUnderItsNameInTheListAndOnTheMap(t *testing.T) {
 	}
 }
 
-// V6-2 (#3180): a station of the map filters the list of steps under it; the steps the live answer has that the list has not come on top, and wait behind "N new steps" when the reader has scrolled, so nothing moves under them.
-func TestV62TheMapFiltersTheStepsAndNewStepsWaitWhenTheReaderHasScrolled(t *testing.T) {
-	list := map[string]any{"newest": "2026-12-31T11:59:00Z", "rows": []string{"think", "files", "command"}}
+// V6-2 (#3180), V6-2b (#3225): a station of the map filters the list of steps under it; the steps of the live answer that the list has not come on top while the list is out of the reader's sight, and wait
+// behind "N new steps" while it is in sight, so nothing moves under the reader; the button brings the reader to the list; a step of the same second and kind as one the list has is that one; the list stays at 30.
+func TestV62TheMapFiltersTheStepsAndNewStepsWaitWhileTheListIsInSight(t *testing.T) {
+	list := map[string]any{"newest": "2026-12-31T11:59:00Z", "rows": []any{"think", "files", "command"}}
 	fresh := hopperLive(map[string]any{"steps": []any{
 		map[string]any{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"},
 		map[string]any{"kind": "test", "at": "2026-12-31T11:59:30Z"},
@@ -429,9 +432,9 @@ func TestV62TheMapFiltersTheStepsAndNewStepsWaitWhenTheReaderHasScrolled(t *test
 		map[string]any{"render": hopperLive(map[string]any{"steps": []any{}})},
 		map[string]any{"station": 2},
 		map[string]any{"station": 2},
-		map[string]any{"scroll": 900}, map[string]any{"render": fresh},
+		map[string]any{"top": 100}, map[string]any{"render": fresh},
 		map[string]any{"click": "as-new"},
-		map[string]any{"scroll": 0}, map[string]any{"render": fresh}}})
+		map[string]any{"render": fresh}}})
 	hidden := func(s agentLiveSum) string {
 		var o []string
 		for _, x := range s.Rows {
@@ -450,12 +453,33 @@ func TestV62TheMapFiltersTheStepsAndNewStepsWaitWhenTheReaderHasScrolled(t *test
 		t.Errorf("the same station again shows them all: %q", got)
 	}
 	if len(r[4].Rows) != 3 || r[4].NewHidden || r[4].NewText != "2 new steps" {
-		t.Errorf("a reader who has scrolled has nothing moved and is told: %+v", r[4])
+		t.Errorf("a reader who has the list in sight has nothing moved and is told: %+v", r[4])
 	}
-	if len(r[5].Rows) != 5 || !r[5].NewHidden || r[5].Rows[0].St != "files" {
-		t.Errorf("the new steps come on top when asked for: %+v", r[5])
+	if len(r[5].Rows) != 5 || !r[5].NewHidden || r[5].Rows[0].St != "files" || r[5].Scrolled != 1 {
+		t.Errorf("the new steps come on top when asked for, and the reader is taken to the list: %+v", r[5])
 	}
-	if len(r[7].Rows) != 5 {
-		t.Errorf("a step already in the list is not added again: %d", len(r[7].Rows))
+	if len(r[6].Rows) != 5 {
+		t.Errorf("a step already in the list is not added again: %d", len(r[6].Rows))
+	}
+	// out of sight: they come at once
+	o := runAgentLive(t, map[string]any{"list": list, "steps": []any{map[string]any{"render": fresh}}})
+	if len(o[0].Rows) != 5 || !o[0].NewHidden {
+		t.Errorf("a list out of sight takes the new steps at once: %+v", o[0])
+	}
+	// the same second and station as a step of the list is that step (B's P3-4 of #3215); another of the same second is new
+	same := map[string]any{"newest": "2026-12-31T11:59:58Z", "rows": []any{map[string]any{"st": "files", "key": "1798718398000|files"}}}
+	dup := runAgentLive(t, map[string]any{"list": same, "steps": []any{map[string]any{"render": hopperLive(map[string]any{"steps": []any{
+		map[string]any{"kind": "read", "at": "2026-12-31T11:59:58Z"}, map[string]any{"kind": "write", "at": "2026-12-31T11:59:58Z"}}})}}})
+	if len(dup[0].Rows) != 2 {
+		t.Errorf("the step of the list is not doubled and the other of its second is not lost: %d", len(dup[0].Rows))
+	}
+	// the list stays at 30
+	var many []any
+	for i := 0; i < 29; i++ {
+		many = append(many, "files")
+	}
+	cap := runAgentLive(t, map[string]any{"list": map[string]any{"newest": "2026-12-31T11:59:00Z", "rows": many}, "steps": []any{map[string]any{"render": fresh}}})
+	if len(cap[0].Rows) != 30 {
+		t.Errorf("the list holds 30: %d", len(cap[0].Rows))
 	}
 }

@@ -154,7 +154,7 @@ func TestEveryScriptOfTheTableIsServedAndNoOtherScriptIs(t *testing.T) {
 }
 
 func TestTheCapsOfTheOldTestsAreTheTablesNumbers(t *testing.T) {
-	for name, want := range map[string]int{scriptTheme: 1024, scriptConnections: 4096, scriptWorkspaces: 4096, scriptWsActions: 6144, scriptTime: 1536, scriptSignin: 8192, scriptPublish: 8192, scriptAgents: 4096, scriptProjects: 4096, scriptMerge: 4096, scriptRemove: 4096, scriptArchived: 4096, scriptPublishKey: 4096} {
+	for name, want := range map[string]int{scriptTheme: 1024, scriptConnections: 4096, scriptWorkspaces: 4096, scriptWsActions: 6144, scriptTime: 2048, scriptSignin: 8192, scriptPublish: 8192, scriptAgents: 4096, scriptProjects: 4096, scriptMerge: 4096, scriptRemove: 4096, scriptArchived: 4096, scriptPublishKey: 4096} {
 		if got := scriptCap(name); got != want {
 			t.Errorf("the cap of %s is %d, the numbers the earlier tests pinned say %d", name, got, want)
 		}

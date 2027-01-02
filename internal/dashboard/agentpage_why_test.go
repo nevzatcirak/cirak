@@ -69,7 +69,7 @@ func TestTheWhySentenceIsTurkishOnATurkishPage(t *testing.T) {
 func TestALayoutZeroAgentFindsItsSessionAndOtherwiseSaysWhy(t *testing.T) {
 	m := fit3Model()
 	m.Rows[0].Workspaces[0].Agents = []ProjectAgentRow{{Name: "kindi", Directory: "/work", Branch: "cirak/kindi", Running: true, LastRun: v2Now}}
-	b := fit2Get(t, fit2Source(fit2Model(), fit2Session("11111111-1111-4111-8111-111111111111", "/srv/state/"+fit2WS+"/work", v2Now)), m, Options{}, "/projects/login-keycloak/main/kindi")
+	b := fit2Get(t, fit2Source(fit2Closed(), fit2Session("11111111-1111-4111-8111-111111111111", "/srv/state/"+fit2WS+"/work", v2Now)), m, Options{}, "/projects/login-keycloak/main/kindi")
 	wantAll(t, "a layout-0 agent", b, "What it said last", "Sign-in works.")
 	wantNone(t, "a layout-0 agent", b, "agent-quiet")
 	b = fit2Get(t, fit2Source(fit2Model(), fit2Session("11111111-1111-4111-8111-111111111111", "/srv/state/"+fit2WS+"/work/kindi", v2Now)), m, Options{}, "/projects/login-keycloak/main/kindi")

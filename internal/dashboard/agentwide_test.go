@@ -97,12 +97,11 @@ func TestWhatItDidIsOneRowForEachRunNewestFirst(t *testing.T) {
 		return `<time datetime="` + x.Format(time.RFC3339) + `" data-loc="dt">` + x.Format("2006-01-02 15:04 UTC") + `</time>`
 	}
 	rows := []string{
-		`<li><span class="arun-when">` + at(14) + `</span><span class="arun-what"><span class="arun-known">Working now</span></span><span class="arun-size">14 min</span></li>`,
 		`<li><span class="arun-when">` + at(120) + `</span><span class="arun-what"><span class="arun-known">How it ended is not recorded.</span></span><span class="arun-size">1 file</span></li>`,
 		`<li><span class="arun-when">` + at(200) + `</span><span class="arun-what"><span class="arun-known">It was stopped before it ended.</span></span><span class="arun-size">10 min</span></li>`,
 		`<li><span class="arun-when">` + at(240) + `</span><span class="arun-what"><span class="arun-line">Built the messages: queue, summary, limit.</span></span><span class="arun-size">2 files, 9 min</span></li>`,
 	}
-	wantAll(t, "what it did", b, append([]string{`<section class="arun" aria-labelledby="h-runs"><h2 id="h-runs" class="agent-h">What it did</h2><ol class="arun-rows">`}, rows...)...)
+	wantAll(t, "what it did", b, append([]string{`<details class="ag2-earlier"><summary class="fold"><b>Earlier jobs</b></summary><ol class="arun-rows">`}, rows...)...)
 	last := -1
 	for _, r := range rows {
 		i := strings.Index(b, r)
@@ -114,8 +113,8 @@ func TestWhatItDidIsOneRowForEachRunNewestFirst(t *testing.T) {
 		}
 		last = i
 	}
-	if strings.Count(b, `<li><span class="arun-when">`) != 4 {
-		t.Errorf("rows = %d, want 4 (the create bootstrap is not a run of the job)", strings.Count(b, `<li><span class="arun-when">`))
+	if strings.Count(b, `<li><span class="arun-when">`) != 3 { // V6-2b: the newest run is the step list, not an earlier job
+		t.Errorf("rows = %d, want 3 (the create bootstrap is not a run of the job, the newest is not earlier)", strings.Count(b, `<li><span class="arun-when">`))
 	}
 	wantNone(t, "what it did", withoutStory(b), "Ready.", "All 212 tests pass") // (the list of steps has the agent's own sentences: V6-2) only the first sentence of the closing answer
 }
@@ -136,7 +135,7 @@ func TestARunsLineIsUntrustedText(t *testing.T) {
 
 func TestTheFactsShowOnlyWhatIsKnown(t *testing.T) {
 	b := wideGet(t, wideModel(), wideProjects())
-	wantAll(t, "the facts", b, `<aside class="agent-aside" aria-label="About Kindi">`,
+	wantAll(t, "the facts", b, `<aside class="ag2-aside" aria-label="About Kindi">`,
 		`<div><dt>State</dt><dd>Working for 14 minutes</dd></div>`,
 		`<div><dt>Branch</dt><dd>cirak/kindi</dd></div>`,
 		`<div><dt>Cost</dt><dd>$3.10 for this job</dd></div>`)
@@ -160,11 +159,10 @@ func TestItsWorkIsTheBlockOfGWorkWhenItIsKnown(t *testing.T) {
 	pm := wideProjects()
 	pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{Changed: true, Files: 2, Unpublished: 3}
 	b := wideGet(t, wideModel(), pm)
-	block := `<h2 class="agent-h">Its work</h2><p class="agent-work-is">2 files not committed, 3 commits not on GitHub</p>`
-	if strings.Count(b, block) != 2 { // the phone's place under the rows and the wide page's at the right; CSS shows one
-		t.Errorf("its work stands %d times, want the phone's and the wide one", strings.Count(b, block))
+	block := `<h3 class="agent-h">Its work</h3><p class="agent-work-is">2 files not committed, 3 commits not on GitHub</p>`
+	if strings.Count(b, block) != 1 { // V6-2b: once, in the result
+		t.Errorf("its work stands %d times, want once", strings.Count(b, block))
 	}
-	wantAll(t, "its work", b, `<section class="agent-work agent-work--phone">`, `<section class="agent-work agent-work--wide">`)
 	pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{}
 	wantAll(t, "nothing changed", wideGet(t, wideModel(), pm), `<p class="agent-work-is">It changed nothing.</p>`)
 	pm.Rows[0].Workspaces[0].Agents[0].Work = nil
@@ -175,8 +173,10 @@ func TestThePhoneKeepsTheOrderOfGAgent(t *testing.T) {
 	pm := wideProjects()
 	pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{Files: 1}
 	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
-	b := fit2Get(t, fit2Source(wideModel()), pm, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
-	order := []string{`<header class="agent-head">`, `<footer class="agent-acts">`, `agent-work--phone`, `Its job, from Chat`, `What it said last`, `class="arun"`, `Why Kindi?`, `<aside class="agent-aside"`, `agent-work--wide`, `<dl class="agent-dl">`} // LAYOUT-3 (#3119): the actions stand in the head, at the right of the title, not at the end
+	done := wideModel()
+	done.Runs[len(done.Runs)-1].Ended, done.Runs[len(done.Runs)-1].State = v2Now, "completed" // what it said last is for a finished agent
+	b := fit2Get(t, fit2Source(done), pm, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
+	order := []string{`<header class="agent-head">`, `<footer class="agent-acts">`, `Its job, from Chat`, `id="asteps"`, `What it said last`, `<aside class="ag2-aside"`, `class="ag2-earlier"`} // V6-2b: the result and the technical details come before the earlier jobs
 	last := -1
 	for _, o := range order {
 		i := strings.Index(b, o)
@@ -194,7 +194,8 @@ func TestThePhoneKeepsTheOrderOfGAgent(t *testing.T) {
 		`.anav, .agent-work--wide, .arun { display: none; }`,
 		`@media (min-width: 62.5rem) {`,
 		`.aframe { display: grid;`,
-		`.aframe .agent-work--phone, .aframe .agent-said, .aframe .agent-did, .aframe .agent-state, .aframe .agent-top .back { display: none; }`)
+		`.aframe .agent-work--phone, .aframe .agent-said, .aframe .agent-did, .aframe .agent-state, .aframe .agent-top .back { display: none; }`,
+		`.aframe .ag2 .agent-state { display: block; }`) // V6-2b: the one line of state stays on a wide page
 }
 
 func TestTheWideAgentPageSpeaksTurkish(t *testing.T) {
@@ -203,7 +204,7 @@ func TestTheWideAgentPageSpeaksTurkish(t *testing.T) {
 	h := NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: fakeProjectPages{m: pm}, Now: func() time.Time { return v2Now }})
 	b := turkishGet(t, h, "/projects/login-keycloak/main/kindi")
 	wantAll(t, "the Turkish page", b, `aria-label="Ajanlar"`, "Çalışıyor, 14 dk", "Henüz işi yok", "Bitmeden durduruldu.", "Nasıl bittiği kayıtlı değil.",
-		"<dt>Durum</dt>", "<dt>Dal</dt>", "<dt>Maliyet</dt>", "bu iş için $3.10", `aria-label="Kindi hakkında"`, "Ne yaptı", "<dt>Proje</dt>", "<dt>Çalışma alanı</dt>", "<dt>Araç</dt>")
+		"<dt>Durum</dt>", "<dt>Dal</dt>", "<dt>Maliyet</dt>", "bu iş için $3.10", `aria-label="Kindi hakkında"`, "Adım adım", "Önceki işler", "Teknik ayrıntılar", "<dt>Proje</dt>", "<dt>Çalışma alanı</dt>", "<dt>Araç</dt>")
 	wantNone(t, "the Turkish page", b, ">Agents<", `"Agents"`, "Working, ", "No job yet", "It was stopped", "is not recorded", "<dt>State</dt>", "<dt>Branch</dt>", "<dt>Worked</dt>", "<dt>Cost</dt>", "for this job", "About Kindi")
 }
 
@@ -287,11 +288,11 @@ func TestWhatItDidHoldsTheTwentyNewestRuns(t *testing.T) {
 			Items: []TranscriptItem{prose("Run number " + strconv.Itoa(i) + " is done.")}})
 	}
 	b := wideGet(t, m, wideProjects())
-	if n := strings.Count(b, `<li><span class="arun-when">`); n != 20 {
-		t.Errorf("rows = %d, want 20", n)
+	if n := strings.Count(b, `<li><span class="arun-when">`); n != 19 { // V6-2b: of the 20 newest runs the newest is the step list
+		t.Errorf("rows = %d, want 19", n)
 	}
 	wantNone(t, "the oldest run", b, "Run number 1 is done.")
-	if i, j := strings.Index(b, "Run number 21 is done."), strings.Index(b, "Run number 2 is done."); i < 0 || j < 0 || i > j {
+	if i, j := strings.Index(b, "Run number 20 is done."), strings.Index(b, "Run number 2 is done."); i < 0 || j < 0 || i > j {
 		t.Error("the rows are not the 20 newest, newest first")
 	}
 }

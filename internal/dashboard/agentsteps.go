@@ -38,11 +38,11 @@ type asStep struct {
 	Sentence string // the agent's own sentence (a think step), or the person's words (a message step): cleaned, redacted, cut
 	Dur      string
 	Failed   bool
-	InHref   string // the per-item routes; "" when the call has no sequence number
-	OutHref  string
+	OpenHref string // the per-item route of both parts (input and output), opened in the sheet; "" when the call has no sequence number
 	When     string // HH:MM UTC; the page's script writes it in the person's own zone
 	WhenISO  string
 	Fold     int    // > 1: that many reads folded into this step
+	Key      string // the time (to the second) and the station, as the page's script knows a step of the live answer: one of the same second and station is that one
 	Item     string // the id of the step in the list (the script keeps an open step by it)
 	at       time.Time
 }
@@ -57,12 +57,15 @@ type agentStory struct {
 	Removed  int
 	Unread   int // edits whose lines could not be counted
 	HasLines bool
-	Marks    []struct{} // one mark for each of the newest steps, at most twelve: the strip under the card
 }
 
 // agentStoryOf builds the list from a model of a readable session. harness and id name the session for the links.
 func (d *dash) agentStoryOf(l i18n.Lang, m TranscriptModel, harness, id string) *agentStory {
 	st := &agentStory{Partial: m.Partial}
+	now := time.Now()
+	if d.now != nil {
+		now = d.now()
+	}
 	if id != "" && harness == "claudecode" {
 		st.Whole = transcriptHref(harness, id)
 	}
@@ -134,9 +137,8 @@ func (d *dash) agentStoryOf(l i18n.Lang, m TranscriptModel, harness, id string) 
 				if it.HasDur && it.DurMS >= 0 {
 					s.Dur = durWords(l, it.DurMS)
 				}
-				s.InHref, s.OutHref = itemHrefs(transcriptHref(harness, id), r.ExecutionID, it.Seq)
-				if id == "" || harness != "claudecode" {
-					s.InHref, s.OutHref = "", ""
+				if in, _ := itemHrefs(transcriptHref(harness, id), r.ExecutionID, it.Seq); in != "" && id != "" && harness == "claudecode" {
+					s.OpenHref = strings.TrimSuffix(in, "/"+TranscriptPartInput) + "/" + TranscriptPartBoth
 				}
 			default:
 				continue
@@ -153,18 +155,18 @@ func (d *dash) agentStoryOf(l i18n.Lang, m TranscriptModel, harness, id string) 
 			p := &folded[n-1]
 			p.Fold++
 			p.Title = l.T("as.read.n", l.N("count.file", p.Fold))
-			p.InHref, p.OutHref, p.Dur, p.at = "", "", "", s.at
+			p.OpenHref, p.Dur, p.at = "", "", s.at
 			p.Item = s.Item
 			continue
 		}
 		folded = append(folded, s)
 	}
 	st.Total = len(folded)
-	st.Marks = make([]struct{}, min(len(folded), 12))
 	for i := len(folded) - 1; i >= 0 && len(st.Steps) < storyMax; i-- { // newest first
 		s := folded[i]
 		if !s.at.IsZero() {
-			s.When, s.WhenISO = s.at.UTC().Format("15:04"), s.at.UTC().Format(time.RFC3339)
+			s.When, s.WhenISO = stepWhen(l, s.at, now), s.at.UTC().Format(time.RFC3339)
+			s.Key = strconv.FormatInt(s.at.Unix()*1000, 10) + "|" + s.Station
 		}
 		st.Steps = append(st.Steps, s)
 	}
@@ -178,13 +180,36 @@ func init() { template.Must(projectsTemplate.Parse(agentStoryTemplates)) }
 
 // agentStoryTemplates are the parts of the agent's page that V6-2 draws when the page has a story: the live map panel (also used by the old page), the card of what it does now with the strip of its
 // steps, the list "What it did", and the result with the technical details folded.
-const agentStoryTemplates = `{{define "astory"}}{{with .Story}}{{if or $.Job $.Work.Now}}<section class="anow" aria-label="{{t $.Lang "as.now"}}">{{with $.Job}}<b>{{.}}</b>{{end}}{{with $.Work.Now}}<p class="act">{{.}}</p>{{end}}{{if .Marks}}<span class="strip" aria-hidden="true">{{range .Marks}}<i></i>{{end}}</span>{{end}}</section>{{end}}
-<section class="asteps" id="asteps" data-w-j="{{t $.Lang "as.job"}}" aria-labelledby="h-did"><div class="sec"><h2 id="h-did">{{t $.Lang "as.h"}}</h2><span>{{tn $.Lang "as.count" .Total}}</span><button class="act" type="button" id="as-all" hidden>{{t $.Lang "as.all"}}</button></div>
+// agentStoryHead is the back link and the head of the agent (face, name, state, the buttons), the same the old page has.
+const agentStoryHead = `<div class="agent-top"><p class="back"><a href="{{.ProjectHref}}">{{.Project}}</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div>{{if not .Tab}}{{if or .EditorHref .Acts .ArchiveHref .Say}}<footer class="agent-acts">{{with .Say}}<button class="btn btn--primary" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "agent.chat"}}</button>{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}" data-sheet="{{t $.Lang "sheet.close"}}"{{if .ProjectHref}} data-back="{{.ProjectHref}}"{{end}}>{{t $.Lang "arch.link"}}</a>{{end}}</footer>{{end}}{{end}}</header></div>`
+
+const agentStoryTemplates = `{{define "agentstory"}}<div class="ag2">` + agentStoryHead + `
+{{with .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if $.JobISO}}, <time datetime="{{$.JobISO}}" data-loc="dt">{{$.JobWhen}}</time>{{end}}</p><p>{{.}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}{{with .Work}}{{if .Memory}}<p class="agent-oom" role="status">{{.Memory}} <a href="{{$.ProjectHref}}#pl-limits">{{t $.Lang "proj.limits"}}</a></p>{{end}}{{end}}
+{{if .Live}}<section id="agent-live" class="live agent-live" aria-label="{{t $.Lang "live.agent.aria" .Name}}" data-href="{{.Href}}" hidden><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t $.Lang "live.agent.aria" .Name}}"></svg></div><p id="al-now"></p><p id="al-red" class="label live-bad" hidden></p><script type="application/json" id="live-words">{{liveWords $.Lang}}</script></section>{{end}}
+{{template "astory" .}}
+{{with .Work}}{{if and .Answer (not .Open)}}<section class="ag2-said"><h2 class="agent-h">{{t $.Lang "agent.saidLast"}}</h2><p>{{.Answer}}</p></section>{{end}}{{end}}
+<aside class="ag2-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{template "aresult" .}}</aside>
+{{with .Work}}{{if .Earlier}}<details class="ag2-earlier"><summary class="fold"><b>{{t $.Lang "as.earlier"}}</b></summary><ol class="arun-rows">{{range .Earlier}}<li><span class="arun-when">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="dt">{{.When}}</time>{{end}}</span><span class="arun-what">{{if .Line}}<span class="arun-line">{{.Line}}</span>{{else}}<span class="arun-known">{{.Known}}</span>{{end}}</span><span class="arun-size">{{.Size}}</span></li>{{end}}</ol></details>{{end}}{{end}}
+</div>{{end}}
+{{define "astory"}}{{with .Story}}<section class="asteps" id="asteps" aria-labelledby="h-did"><div class="sec"><h2 id="h-did">{{t $.Lang "as.h"}}</h2><span>{{tn $.Lang "as.count" .Total}}</span><button class="act" type="button" id="as-all" hidden>{{t $.Lang "as.all"}}</button></div>
 {{if .Steps}}<ol id="as-list"{{with index .Steps 0}}{{if .WhenISO}} data-newest="{{.WhenISO}}"{{end}}{{end}}>
-{{range .Steps}}<li data-st="{{.Station}}" data-item="{{.Item}}"{{if .Failed}} class="bad"{{end}}>{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="">{{.When}}</time>{{else}}<span></span>{{end}}<div class="as-m"><span class="as-t">{{.Title}}</span>{{with .Sentence}}<p class="as-say">{{.}}</p>{{end}}</div><span class="as-d">{{.Dur}}</span>{{if .InHref}}<span class="as-io"><a href="{{.InHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "as.in"}}</a> <a href="{{.OutHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "as.out"}}</a></span>{{end}}</li>
+{{range .Steps}}<li data-st="{{.Station}}" data-item="{{.Item}}"{{if .WhenISO}} data-key="{{.Key}}"{{end}}{{if .Failed}} class="bad"{{end}}>{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="st">{{.When}}</time>{{else}}<span></span>{{end}}<div class="as-m"><span class="as-t">{{.Title}}</span>{{with .Sentence}}<p class="as-say">{{.}}</p>{{end}}</div><span class="as-d">{{.Dur}}</span>{{if .OpenHref}}<a class="as-io" href="{{.OpenHref}}" data-sheet="{{t $.Lang "sheet.close"}}">{{t $.Lang "as.open"}}</a>{{end}}</li>
 {{end}}</ol><button type="button" class="act" id="as-new" role="status" hidden data-new="{{t $.Lang "as.new"}}" data-new1="{{t $.Lang "as.new.one"}}"></button>{{else}}<p class="soft">{{t $.Lang "as.none"}}</p>{{end}}
 {{if .Partial}}<p class="label">{{t $.Lang "as.partial"}}</p>{{end}}{{with .Older}}<p><a class="act" href="{{.}}">{{t $.Lang "as.whole"}}</a></p>{{end}}</section>{{end}}{{end}}
 {{define "aresult"}}{{with .Story}}<section class="aresult" aria-labelledby="h-res"><h2 id="h-res" class="agent-h">{{t $.Lang "as.result"}}</h2><dl class="agent-dl">
 <div><dt>{{t $.Lang "as.lines"}}</dt><dd>{{if .HasLines}}<span class="plus">+{{.Added}}</span> <span class="minus">−{{.Removed}}</span>{{if .Unread}} <span class="soft">{{t $.Lang "as.unread" .Unread}}</span>{{end}}{{else}}{{t $.Lang "as.nolines"}}{{end}}</dd></div>
 {{with $.Branch}}<div><dt>{{t $.Lang "agent.fact.branch"}}</dt><dd>{{.}}</dd></div>{{end}}
-</dl></section>{{end}}{{end}}`
+</dl>{{with $.WorkIs}}<h3 class="agent-h">{{t $.Lang "arch.work"}}</h3><p class="agent-work-is">{{.}}</p>{{end}}</section>{{end}}<details class="atech"><summary class="fold"><b>{{t $.Lang "as.tech"}}</b></summary>{{if or $.ChangesLabel $.Facts}}<dl class="agent-dl">{{if $.ChangesLabel}}<div class="agent-dl-changes"><dt><a href="{{$.Href}}?tab=changes" title="{{$.ChangesTitle}}">{{t $.Lang "agent.changes"}}</a></dt><dd>{{if $.ChangesCount}}{{$.ChangesCount}}{{else}}{{t $.Lang "agent.changes.view"}}{{end}}</dd></div>{{end}}{{range $.Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}{{with $.Why}}<h3 class="agent-h">{{t $.Lang "agent.whyName" $.Name}}</h3><p>{{.}}</p>{{end}}</details>{{end}}`
+
+// stepWhen writes a step's time one way: "17:48" for today, "yesterday 17:48" or "28 Dec 17:48" for another day, UTC (the page's script writes it in the reader's own zone, the same way).
+func stepWhen(l i18n.Lang, at, now time.Time) string {
+	at = at.UTC()
+	if w := dayWord(l, at, now); w != l.T("day.today") {
+		if at.Year() == now.UTC().Year() && strings.EqualFold(w, l.T("day.yesterday")) {
+			w = strings.ToLower(w)
+		}
+		return w + " " + at.Format("15:04")
+	}
+	return at.Format("15:04")
+}
