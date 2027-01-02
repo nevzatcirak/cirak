@@ -7,7 +7,7 @@
   var PR = 'var(--primary)', BG = 'var(--bg)', TX = 'var(--text)', MU = 'var(--text-muted)', HL = 'var(--hairline)', AT = 'var(--attention)', ER = 'var(--error)';
   // the stations clockwise from the top, each with the kind whose sign it wears; a step goes to the station of its kind (files: read and write)
   var ST = [['message', 'message'], ['think', 'think'], ['files', 'read'], ['command', 'command'], ['test', 'test'], ['git', 'git'], ['net', 'net'], ['helper', 'helper']];
-  function g(id) { return doc.getElementById(id); }
+  function g(id) { return doc.getElementById(id) || { hidden: true, textContent: '', nowhere: true }; } // the page of one line (V6-2b) has no count and no list of latest steps
   function of(k) { return k === 'read' || k === 'write' ? 'files' : k; }
   function count(s) { var c = a.counts || {}; return s === 'files' ? (c.read || 0) + (c.write || 0) : c[s] || 0; }
   function build() {
@@ -28,36 +28,40 @@
     });
     mid = n('g', {}, svg);
   }
-  // a station filters the list of steps under the map (dashboard-agent-steps.js): the same station again shows them all
+  // a station filters the list of steps under the map: the same station again shows them all
   function pick(k) { return function () { want = want === k ? '' : k; if (LI) { shown(); } }; }
-  // the steps list of the page (V6-2): a station filters it; the steps the live answer has that the list has not are added on top, or wait behind "N new steps" when the reader has scrolled
-  var LI = g('as-list'), NW = g('as-new'), want = '', held = [], top = '';
+  // the steps list of the page (V6-2, V6-2b): a station filters it; the steps of the live answer that the list has not come on top while the list is out of the reader's sight, else they wait behind "N new steps" and nothing moves
+  var LI = doc.getElementById('as-list'), NW = doc.getElementById('as-new'), want = '', held = [], CAP = 30;
   function shown() { Array.prototype.forEach.call(LI.children, function (li) { li.hidden = !!want && li.getAttribute('data-st') !== want; }); }
-  function more(list) {
-    if (!LI || !list.length) { return; }
-    if ((window.pageYOffset || 0) > 160) {
-      held = list; NW.textContent = list.length === 1 ? NW.getAttribute('data-new1') : NW.getAttribute('data-new').replace('{0}', list.length); NW.hidden = false; return;
-    }
-    held = []; NW.hidden = true;
+  function hm(at) { var t = new Date(at); return isNaN(t) ? '' : t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+  function key(at, k) { return Date.parse(at) + '|' + k; }
+  function put(list) {
     list.slice().reverse().forEach(function (s) {
       var li = D.el('li'), m = D.el('div'), tm = D.el('time', '', 'label');
-      li.setAttribute('data-st', of(s.kind)); if (s.failed) { li.className = 'bad'; }
-      tm.textContent = D.rel(s.at); m.className = 'as-m'; m.appendChild(D.el('span', L.sw(s, true), 'as-t'));
+      li.setAttribute('data-st', of(s.kind)); li.setAttribute('data-key', key(s.at, of(s.kind))); if (s.failed) { li.className = 'bad'; }
+      tm.textContent = hm(s.at); tm.setAttribute('datetime', s.at); m.className = 'as-m'; m.appendChild(D.el('span', L.sw(s, true), 'as-t'));
       li.appendChild(tm); li.appendChild(m); LI.insertBefore(li, LI.firstChild);
     });
-    top = list[0].at; shown();
+    var rows = 0; // the day headings are not steps: 30 steps are kept, and a heading with nothing under it goes
+    Array.prototype.forEach.call(LI.children, function (li) { if (li.getAttribute('data-st')) { rows++; } });
+    while (LI.lastChild && (rows > CAP || !LI.lastChild.getAttribute('data-st'))) { if (LI.lastChild.getAttribute('data-st')) { rows--; } LI.removeChild(LI.lastChild); }
+    held = []; NW.hidden = true; shown();
   }
+  function reading() { var r = LI.getBoundingClientRect(); return r.top < (window.innerHeight || 0); }
   function steps() {
     if (!LI || !a) { return; }
-    var n = LI.getAttribute('data-newest') || '1970-01-01T00:00:00Z', fresh = [];
-    if (!top) { top = n; }
-    (a.steps || []).forEach(function (s) { if (Date.parse(s.at) > Date.parse(top)) { fresh.push(s); } });
-    more(fresh);
+    var n = Date.parse(LI.getAttribute('data-newest') || '1970-01-01T00:00:00Z'), mine = {}, seen = {}, fresh = [];
+    Array.prototype.forEach.call(LI.children, function (li) { var k = li.getAttribute('data-key'); if (k) { mine[k] = (mine[k] || 0) + 1; } });
+    (a.steps || []).forEach(function (s) { // a step of the same second and kind as one the list has is that one: counted, not added again
+      if (Date.parse(s.at) < n) { return; }
+      var k = key(s.at, of(s.kind)); seen[k] = (seen[k] || 0) + 1;
+      if (seen[k] > (mine[k] || 0)) { fresh.push(s); }
+    });
+    if (!fresh.length) { held = []; NW.hidden = true; return; }
+    if (!reading()) { put(fresh); return; }
+    held = fresh; NW.textContent = fresh.length === 1 ? NW.getAttribute('data-new1') : NW.getAttribute('data-new').replace('{0}', fresh.length); NW.hidden = false;
   }
-  if (LI) {
-    NW.addEventListener('click', function () { more0(); });
-  }
-  function more0() { var h = held; held = []; NW.hidden = true; window.scrollTo(0, 0); more(h); }
+  if (LI) { NW.addEventListener('click', function () { put(held); LI.scrollIntoView(); }); }
   function face() {
     var k = a.face ? 'i' + a.face : 'l' + (a.letter || '?');
     if (k === fk) { return; }
@@ -100,9 +104,9 @@
       r.st.setAttribute('stroke', here ? PR : HL); r.line.setAttribute('stroke', here ? PR : HL);
       r.red.setAttribute('visibility', r.k === 'test' && a.tests_failed ? 'visible' : 'hidden');
     });
-    L.keep(g('al-feed'), FR, a.steps.slice(0, 9), function (s) { return s.at + '|' + s.kind + '|' + (s.name || ''); }, makeStep, function (r, s) {
+    if (!g('al-feed').nowhere) { L.keep(g('al-feed'), FR, a.steps.slice(0, 9), function (s) { return s.at + '|' + s.kind + '|' + (s.name || ''); }, makeStep, function (r, s) {
       r.li.className = s.failed ? 'live-bad' : ''; r.tm.textContent = D.rel(s.at); r.sp.textContent = ' ' + L.sw(s, true);
-    });
+    }); }
   }
   function frame(now) {
     var c = a && L.run(a) && a.current;

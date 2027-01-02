@@ -1063,7 +1063,6 @@
  "as.planned": "Plan yaptı",
  "as.command": "Komut çalıştırdı",
  "as.failed": ", olmadı",
- "as.now": "Şimdi",
  "as.h": "Adım adım",
  "as.count": {
   "one": "{n} adım",
@@ -1080,6 +1079,6 @@
  "as.tech": "Teknik ayrıntılar",
  "as.new": "{0} yeni adım",
  "as.new.one": "1 yeni adım",
- "as.in": "İstenen",
- "as.out": "Cevap"
+ "as.open": "Aç",
+ "as.earlier": "Önceki işler"
 }

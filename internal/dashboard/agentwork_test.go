@@ -67,18 +67,14 @@ func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi")
 	for _, want := range []string{
 		`<p class="agent-state">Working for 14 minutes</p>`, "Its job, from Chat", "<p>prompt 1</p>", // AGENT-WIDE item 2: the job is the first request
-		"<p>Sign-in works. A second person is refused, as it should be.</p>",
-		`<span class="hrow-text">Read 6 files</span><span class="hrow-when">7 s</span>`,
-		`<span class="hrow-text">Changed refusal.go</span><span class="hrow-when">2 s</span>`,
-		`<span class="hrow-text">Ran 3 commands, one failed</span><span class="hrow-when">2 min</span>`,
-		`<p class="agent-now">Running a command</p>`,
-		`<summary><span class="sname">What it did, 11 steps</span></summary>`, `">Changes</a></dt><dd>3 files</dd>`, // AGENT-PAGE: a row and a count, no tabs
+		`<span class="as-t">Read 7 files</span>`, `<span class="as-t">Wrote refusal.go</span></div><span class="as-d">2 s</span>`, `<span class="as-t">Ran a command, it did not work</span></div><span class="as-d">1 min</span>`, // V6-2b: the steps are one list
+		`">Changes</a></dt><dd>3 files</dd>`, // AGENT-PAGE: a row and a count, no tabs
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"Looking at the sign-in first", "old.go", "&#43;24", `<p class="agent-state">Working now`} { // (the list of steps is checked by agentsteps_test.go)
+	for _, bad := range []string{"Looking at the sign-in first", "old.go", "&#43;24", `<p class="agent-state">Working now`, `class="agent-now"`, "What it did, "} { // (the list of steps is checked by agentsteps_test.go)
 		body := withoutStory(body) // AGENT-WIDE item 3: the older run's answer is its row's line
 		if strings.Contains(body, bad) {
 			t.Errorf("the page shows %q", bad)
@@ -99,7 +95,7 @@ func TestFit2TheChangesTabListsTheFilesWithTheirCountsAndNoDiff(t *testing.T) {
 			t.Errorf("the changes tab lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"Read 6 files", "Its job, from Chat", "+0", "&#43;0", "Working for", "data-act=", "dashboard-wsactions.js", "dashboard-merge.js"} {
+	for _, bad := range []string{"Read 7 files", "Its job, from Chat", "+0", "&#43;0", "Working for", "data-act=", "dashboard-wsactions.js", "dashboard-merge.js"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the changes tab shows %q", bad)
 		}
@@ -108,7 +104,7 @@ func TestFit2TheChangesTabListsTheFilesWithTheirCountsAndNoDiff(t *testing.T) {
 	m := fit2Model()
 	m.Changes = nil
 	plain := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
-	if strings.Contains(plain, "Changes,") || strings.Contains(plain, "?tab=changes") || !strings.Contains(plain, "Read 6 files") {
+	if strings.Contains(plain, "Changes,") || strings.Contains(plain, "?tab=changes") || !strings.Contains(plain, "Read 7 files") {
 		t.Error("a tab of no changes")
 	}
 }
@@ -127,7 +123,7 @@ func TestFit2OnlyTheAgentsOwnListedClaudeSessionIsRead(t *testing.T) {
 		"opencode":          func() Session { s := fit2Session("h", root, v2Now); s.Harness = "opencode"; return s }(),
 	} {
 		body := fit2Get(t, fit2Source(fit2Model(), s), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi")
-		if strings.Contains(body, "Read 6 files") || strings.Contains(body, "Working for") {
+		if strings.Contains(body, "Read 7 files") || strings.Contains(body, "Working for") {
 			t.Errorf("%s: its model is shown", name)
 		}
 	}
@@ -139,7 +135,7 @@ func TestFit2OnlyTheAgentsOwnListedClaudeSessionIsRead(t *testing.T) {
 	for _, st := range []string{TranscriptEmpty, TranscriptNotReadable, TranscriptTerminalTail} {
 		m := fit2Model()
 		m.State = st
-		if body := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "Read 6 files") {
+		if body := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "Read 7 files") {
 			t.Errorf("%s: shown", st)
 		}
 	}
@@ -156,7 +152,7 @@ func TestFit2OnlyTheAgentsOwnListedClaudeSessionIsRead(t *testing.T) {
 	}
 	bad := s4Agents()
 	bad.Rows[0].Workspaces[0].ID = "ws_short"
-	if body := fit2Get(t, fit2Source(fit2Model()), bad, Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "Read 6 files") {
+	if body := fit2Get(t, fit2Source(fit2Model()), bad, Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "Read 7 files") {
 		t.Error("a workspace ID of another shape is matched")
 	}
 }
@@ -186,7 +182,7 @@ func TestFit2TextOfAnAgentIsCleanedRedactedAndCut(t *testing.T) {
 			t.Errorf("the page shows %q", bad)
 		}
 	}
-	for _, want := range []string{"&lt;b&gt;bold&lt;/b&gt;", "Changed &lt;img src=x&gt;.go", "…</p>", "Working now"} {
+	for _, want := range []string{"&lt;b&gt;bold&lt;/b&gt;", "Wrote &lt;img src=x&gt;.go", "…</p>", "Working now"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
