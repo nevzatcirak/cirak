@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -207,5 +208,62 @@ func TestAdminStatusCarriesTheClaudeAdaptersUnresolvedList(t *testing.T) {
 	st, err := admin.CallStatusDetail(ctx, path)
 	if err != nil || st.InFlight != 1 || len(st.Unresolved) != 1 || st.Unresolved[0] != want {
 		t.Fatalf("status = %+v, %v; want the adapter's unresolved list", st, err)
+	}
+}
+
+type statusReleaserRuns struct {
+	statusReleaser
+	runs []execution.InFlightRun
+}
+
+func (s *statusReleaserRuns) InFlightRuns() []execution.InFlightRun { return s.runs }
+
+type claudeRuns struct {
+	claudeCounting
+	runs []execution.InFlightRun
+}
+
+func (c *claudeRuns) InFlightRuns() []execution.InFlightRun { return c.runs }
+
+func TestAdminStatusCarriesBothInFlightRunListsBounded(t *testing.T) {
+	path := filepath.Join(adminDir(t), "admin.sock")
+	a := execution.InFlightRun{SessionID: "opencode:ses_a", ExecutionID: "112bc40e64d7f9b9f28cd647847fb2e2", Started: "2027-01-01T20:00:00Z", State: execution.InFlightNoAnswer}
+	b := execution.InFlightRun{SessionID: "claudecode:ee47ece4-ff62-423e-9b27-67c9401e5c60", ExecutionID: "212bc40e64d7f9b9f28cd647847fb2e2", Started: "2027-01-01T20:01:00Z", State: execution.InFlightWorking}
+	mg := &statusReleaserRuns{statusReleaser{n: 1}, []execution.InFlightRun{a}}
+	cg := &claudeRuns{claudeCounting{n: 1}, []execution.InFlightRun{b}}
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, mg, cg, nil, nil)
+	if err != nil || srv == nil {
+		t.Fatalf("openAdmin: srv=%v err=%v", srv, err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := admin.CallStatusDetail(ctx, path)
+	if err != nil || st.InFlight != 2 || len(st.InFlightRuns) != 2 {
+		t.Fatalf("status = %+v, %v; want both in-flight run lists", st, err)
+	}
+	seen := map[string]bool{}
+	for _, r := range st.InFlightRuns {
+		seen[r.SessionID] = true
+	}
+	if !seen[a.SessionID] || !seen[b.SessionID] {
+		t.Fatalf("in-flight runs = %+v, want both reporters", st.InFlightRuns)
+	}
+
+	path2 := filepath.Join(adminDir(t), "admin2.sock")
+	many := make([]execution.InFlightRun, 12)
+	for i := range many {
+		many[i] = a
+		many[i].ExecutionID = fmt.Sprintf("%032x", i+1)
+	}
+	mg2 := &statusReleaserRuns{statusReleaser{n: 12}, many}
+	srv2, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path2}), false, mg2, nil, nil, nil)
+	if err != nil || srv2 == nil {
+		t.Fatalf("openAdmin: srv=%v err=%v", srv2, err)
+	}
+	defer srv2.Close()
+	st2, err := admin.CallStatusDetail(ctx, path2)
+	if err != nil || len(st2.InFlightRuns) != 10 {
+		t.Fatalf("status len = %d, %v; want the server bound of 10", len(st2.InFlightRuns), err)
 	}
 }

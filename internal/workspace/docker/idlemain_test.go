@@ -61,7 +61,7 @@ func TestABodyWithoutAppsNamesNoCommandAndSaysNothingOfTheEntrypoint(t *testing.
 }
 
 func TestOpenCodeKeepsItsOwnCommandAndNeverAnImagesEntrypoint(t *testing.T) {
-	b := openCodeBody(BuildBody(goTemplate(t), wsA, bridg, state, "10001", "", appsDir), wsA)
+	b := openCodeBody(BuildBody(goTemplate(t), wsA, bridg, state, "10001", "", appsDir), wsA, "opencode")
 	m := idleBodyJSON(t, b)
 	cmd := strs(m["Cmd"])
 	if len(cmd) == 0 || cmd[0] != "opencode" {
@@ -74,7 +74,7 @@ func TestOpenCodeKeepsItsOwnCommandAndNeverAnImagesEntrypoint(t *testing.T) {
 
 // An OpenCode template with no apps has no volume: the entrypoint line of openCodeBody is the only thing that clears the image's ENTRYPOINT there.
 func TestOpenCodeWithNoAppsStillClearsTheImagesEntrypoint(t *testing.T) {
-	b := openCodeBody(BuildBody(goTemplate(t), wsA, bridg, state, "10001", "", ""), wsA)
+	b := openCodeBody(BuildBody(goTemplate(t), wsA, bridg, state, "10001", "", ""), wsA, "opencode")
 	m := idleBodyJSON(t, b)
 	if cmd := strs(m["Cmd"]); len(cmd) == 0 || cmd[0] != "opencode" {
 		t.Errorf("OpenCode's command is %v", cmd)

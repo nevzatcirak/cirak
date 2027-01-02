@@ -128,6 +128,8 @@ type Session struct {
 	// PendingPermissionCount is set only by get_session, only while state is
 	// waiting_for_permission (ADR-024 S1). A count, never request details.
 	PendingPermissionCount *int `json:"pending_permission_count,omitempty"`
+	// PendingPermissionNote (ASK-STUCK #3217) says what to do with a question that waits and has no id here: interrupt_execution refuses it, then stops the run. Only with a count above zero.
+	PendingPermissionNote string `json:"pending_permission_note,omitempty"`
 
 	// WaitingMessage is the session's waiting or held message (ADR-043, MSG-1): who left it, when, its size and where it is, never its text. get_session only.
 	WaitingMessage *WaitingMessage `json:"waiting_message,omitempty"`

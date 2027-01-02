@@ -52,6 +52,16 @@ type agentPageView struct {
 	WorkspaceHref   string
 	// Live says the page carries the agent's own live map (its main view, not the Changes tab), which the script fills and shows.
 	Live bool
+	// Branch (V6-2) is the agent's branch when it is a plain word; "" otherwise.
+	Branch string
+}
+
+// Story is the agent's steps of V6-2, nil when the page has none to draw (the old page stands then).
+func (v *agentPageView) Story() *agentStory {
+	if v == nil || v.Work == nil {
+		return nil
+	}
+	return v.Work.Story
 }
 
 // liveToolName is how a tool of the live answer is written for a person.
@@ -218,6 +228,9 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 					v.State, v.LastRan, v.LastISO = idleWord(l, w.State), a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
 				default:
 					v.State = l.T("agent.noRun", idleWord(l, w.State))
+				}
+				if b := strings.TrimSpace(a.Branch); b != "" && len(b) <= 255 && !strings.ContainsAny(b, " \t\n\r") {
+					v.Branch = b
 				}
 				v.Facts, v.Live = agentFacts(l, v, a.Branch, d.liveAgentOf(ctx, project, w, a, waits)), v.Tab == ""
 				views := []projWSView{{Name: w.Name, WID: ""}}

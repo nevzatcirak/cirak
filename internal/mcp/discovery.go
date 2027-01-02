@@ -211,6 +211,9 @@ func (s *Server) describe(ctx context.Context, v opencode.Session, _ *opencode.C
 	if out.State == "waiting_for_permission" && d.permissionsOK {
 		n := d.permissionCounts[v.ID]
 		out.PendingPermissionCount = &n
+		if n > 0 {
+			out.PendingPermissionNote = execution.PendingNotVerifiedNote
+		}
 	}
 	return out
 }

@@ -30,7 +30,7 @@ var mainForm = []string{
 	"harness.claude.home", "harness.claude.model", "harness.claude.lang", "harness.claude.mode", "harness.claude.path", "harness.claude.deny_paths", "harness.claude.worker_roots",
 	"harness.claude.worker_egress", "harness.claude.worker_account_extensions", "harness.claude.worker_mcp_deny",
 	"acl.roots", "acl.sessions", "writer.lock_dir", "writer.admin_socket", "lifecycle.config_file", "overlay.dir", "settings.dir", "console.locked_keys", "console.settings_socket",
-	"workspace.templates_file", "workspace.artifact_dir", "workspace.apps_dir", "workspace.egress_proxy_image", "workspace.default_template", "workspace.code_server_exec_relay",
+	"workspace.templates_file", "workspace.artifact_dir", "workspace.apps_dir", "workspace.egress_proxy_image", "workspace.opencode_in_workspaces", "workspace.default_template", "workspace.code_server_exec_relay",
 	"workspace.host_disk_gib", "workspace.docker.mode", "workspace.docker.state_volume", "workspace.docker.apps_volume", "workspace.docker.daemon_uid", "workspace.docker.uid_map", "workspace.host_memory_mib", "workspace.start_min_free_gib", "workspace.kubernetes.parts_image", "workspace.kubernetes.parts_copy", "workspace.kubernetes.storage_class", "workspace.kubernetes.runtime_class", "workspace.profile_secrets", "workspace.registry_allow", "workspace.own_registries",
 	"permission.relay", "permission.incarnation", "dashboard.socket", "dashboard.addr", "dashboard.redact_extra",
 	"console.listen", "console.password_dir", "console.trusted_proxies", "console.tls_cert", "console.tls_key", "console.socket", "console.projects_socket", "console.extensions_socket", "console.profiles_socket", "console.github_client_id",

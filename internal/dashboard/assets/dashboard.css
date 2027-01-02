@@ -852,3 +852,10 @@ body:has(.home) .who { display: flex; }
   .arun-when, .arun-size, .arun-known { color: var(--text-muted); font-size: .9375rem; } .arun-size { grid-column: 2; } .arun-line { font-weight: 600; }
 }
 @media (min-width: 75rem) { .aframe { grid-template-columns: 17rem minmax(0, 1fr); } .aframe main.wrap, .aframe main.wrap:has(.agent-top) { padding-inline: 2.5rem; } .agent-grid { grid-template-columns: minmax(0, 1fr) 20rem; gap: 2.5rem; } .arun-rows li { grid-template-columns: 8.5rem minmax(0, 1fr) auto; } .arun-size { grid-column: 3; text-align: right; } }
+/* V6-2 (#3180): "Step by step" of the agent's page */
+.asteps { margin-block: 1.5rem; } .asteps .sec { display: flex; align-items: baseline; gap: .75rem; flex-wrap: wrap; } .asteps .sec h2 { margin: 0; font-size: 1.125rem; } .asteps .sec span { color: var(--text-muted); font-size: .9375rem; }
+#as-list { list-style: none; margin: .75rem 0; padding: 0; } #as-list li { display: grid; grid-template-columns: 3.5rem 1fr auto auto; gap: .25rem .75rem; align-items: baseline; padding: .5rem 0; border-top: 1px solid var(--hairline); } #as-list li[hidden] { display: none; }
+#as-list time { color: var(--text-muted); font-size: .9375rem; font-variant-numeric: tabular-nums; } #as-list .as-d, #as-list .as-io { color: var(--text-muted); font-size: .9375rem; } #as-list li.bad .as-t { color: var(--error); }
+#as-list .as-say { margin: .25rem 0 0; padding-inline-start: .75rem; border-inline-start: 2px solid var(--hairline); color: var(--text); overflow-wrap: anywhere; }
+#as-new { display: block; margin: .5rem 0; } .atech > summary { cursor: pointer; padding: .5rem 0; } .aresult .plus { color: var(--success, var(--text)); } .aresult .minus { color: var(--error); }
+@media (max-width: 40rem) { #as-list li { grid-template-columns: 3rem 1fr auto; } #as-list .as-io { grid-column: 2 / -1; } }

@@ -1259,6 +1259,44 @@ func (e *Executor) InFlight() int {
 	return n
 }
 
+// InFlightRuns names up to execution.MaxInFlightListed of the runs InFlight counts, with the same lock order: it copies the run
+// pointers under e.mu and then locks each run alone. A run whose verdict is unknown with nothing left alive (the child exited and
+// its process group is empty) is no_answer; every other run counted in flight is working.
+func (e *Executor) InFlightRuns() []execution.InFlightRun {
+	e.mu.Lock()
+	runs := make([]*run, 0, len(e.runs))
+	for _, r := range e.runs {
+		runs = append(runs, r)
+	}
+	e.mu.Unlock()
+	out := make([]execution.InFlightRun, 0, len(runs))
+	for _, r := range runs {
+		r.mu.Lock()
+		switch r.view.State {
+		case "completed", "failed", "interrupted":
+		default:
+			if r.view.GuardReleasedAt == nil {
+				word := execution.InFlightWorking
+				if r.view.State == "unknown" && r.exited && r.gone {
+					word = execution.InFlightNoAnswer
+				}
+				out = append(out, execution.InFlightRun{SessionID: r.session, ExecutionID: r.id, Started: r.view.Started.UTC().Format(time.RFC3339), State: word})
+			}
+		}
+		r.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Started != out[j].Started {
+			return out[i].Started < out[j].Started
+		}
+		return out[i].ExecutionID < out[j].ExecutionID
+	})
+	if len(out) > execution.MaxInFlightListed {
+		out = out[:execution.MaxInFlightListed]
+	}
+	return out
+}
+
 // maxUnresolvedListed bounds the list UnresolvedExited returns (the admin answer stays small).
 const maxUnresolvedListed = 10
 

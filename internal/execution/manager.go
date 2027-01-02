@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,6 +122,9 @@ type Execution struct {
 	// They are present only while the state is waiting_for_permission.
 	PendingPermission      *PendingPermission `json:"pending_permission,omitempty"`
 	PendingPermissionCount *int               `json:"pending_permission_count,omitempty"`
+	// PendingPermissionNote (ASK-STUCK #3217) says what can be done when a question waits and pending_permission is absent (the request is not verified as this run's: ADR-024 A1.1, the permission
+	// incarnation is off by default): a closed sentence, no native text.
+	PendingPermissionNote string `json:"pending_permission_note,omitempty"`
 	// GuardReleasedAt is set only by the ADR-020 (b) operator release.
 	GuardReleasedAt *time.Time `json:"guard_released_at,omitempty"`
 	// ADR-021 §9, Claude Code harness only; all omitted for OpenCode, whose responses
@@ -365,6 +369,21 @@ type UnresolvedRun struct {
 	ExecutionID string `json:"execution_id"`
 }
 
+// InFlightRun names one execution that counts as in flight, for the operator guard (#3211). It carries closed,
+// bounded identifiers and one closed word only: no title, prompt or path.
+const (
+	InFlightWorking   = "working"
+	InFlightNoAnswer  = "no_answer"
+	MaxInFlightListed = 10
+)
+
+type InFlightRun struct {
+	SessionID   string `json:"session_id"`
+	ExecutionID string `json:"execution_id"`
+	Started     string `json:"started"`
+	State       string `json:"state"`
+}
+
 // InFlight returns the number of executions a restart would lose: every run
 // whose state is not terminal (submitting, running or unknown). It is the
 // read-only source of the ADR-029 S3 restart guard, never a release or a
@@ -386,6 +405,40 @@ func (m *Manager) InFlight() int {
 		x.mu.Unlock()
 	}
 	return n
+}
+
+// InFlightRuns names up to MaxInFlightListed of the executions InFlight counts, with the same lock order: it copies the run pointers
+// under m.mu and then locks each run alone. A run whose state is unknown after its monitor ended and whose last good look found the
+// harness idle (and not alive) is no_answer; every other run counted in flight is working.
+func (m *Manager) InFlightRuns() []InFlightRun {
+	m.mu.Lock()
+	runs := make([]*run, 0, len(m.runs))
+	for _, x := range m.runs {
+		runs = append(runs, x)
+	}
+	m.mu.Unlock()
+	out := make([]InFlightRun, 0, len(runs))
+	for _, x := range runs {
+		x.mu.Lock()
+		if !terminal(x.view.State) {
+			word := InFlightWorking
+			if x.view.State == "unknown" && x.monitorDone && x.lastLookOK && !x.lastAlive && x.lastIdle {
+				word = InFlightNoAnswer
+			}
+			out = append(out, InFlightRun{SessionID: x.view.SessionID, ExecutionID: x.view.ID, Started: x.view.Started.UTC().Format(time.RFC3339), State: word})
+		}
+		x.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Started != out[j].Started {
+			return out[i].Started < out[j].Started
+		}
+		return out[i].ExecutionID < out[j].ExecutionID
+	})
+	if len(out) > MaxInFlightListed {
+		out = out[:MaxInFlightListed]
+	}
+	return out
 }
 func promptFingerprint(prompt, model, agent string) [32]byte {
 	h := sha256.New()
@@ -594,6 +647,13 @@ retry:
 		}
 		for _, v := range permissions {
 			if v.SessionID == session {
+				// ASK-STUCK (#3217): a question whose run is gone (a run of this session is known here, and the session's guard is held by THIS admission alone) does not hold the session: it is refused
+				// (audited, as a stop does) and the list is read again. With no run known (a restart) nothing is refused here: that is OC-ORPHAN's.
+				if id := m.lastRunOf(session); id != "" && m.rejectPendingOfSession(ctx, r, session, directory, id) > 0 {
+					if again, e2 := p.Permissions(ctx); e2 == nil && pendingCount(again, session) == 0 {
+						break
+					}
+				}
 				release()
 				return Execution{}, false, Fail("SESSION_BUSY", "native permission pending")
 			}
@@ -911,7 +971,7 @@ func (m *Manager) settleInterrupted(x *run) Execution {
 		v.Unresolved = nil
 		v.Error = ""
 		v.PermissionRejection = nil
-		v.PendingPermission, v.PendingPermissionCount = nil, nil
+		v.PendingPermission, v.PendingPermissionCount, v.PendingPermissionNote = nil, nil, ""
 	})
 	m.setLiveness(x, nil)
 	m.mu.Lock()
@@ -1062,7 +1122,10 @@ func (m *Manager) Interrupt(ctx context.Context, id string) (Execution, error) {
 		return v, nil
 	}
 	requested := x.abortRequested
+	session, directory, execID := x.native, x.directory, x.view.ID
 	x.mu.Unlock()
+	// ASK-STUCK (#3217): the questions the session has pending are refused BEFORE the abort (also on a second stop, when the first one has ended the run and left its question behind).
+	m.rejectPendingOfSession(bounded, x.runner, session, directory, execID)
 	if err = bounded.Err(); err != nil {
 		return Execution{}, err
 	}

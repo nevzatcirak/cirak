@@ -20,7 +20,7 @@ import (
 // already verified) and `bin/claude`, the operator's own Claude Code binary: Cirak does not publish it (its terms, https://code.claude.com/docs/en/legal-and-compliance, reserve
 // the rights), so it is only ever copied from a path the operator names. No daemon, no configuration file and no key is read.
 
-const appsUsage = "usage: cirak workspace apps build --out DIR (--claude FILE [--claude-sha256 HEX] | --without-claude) [--arch amd64|arm64] (--from-release TAG | --archive FILE --checksums FILE)\n" +
+const appsUsage = "usage: cirak workspace apps build --out DIR (--claude FILE [--claude-sha256 HEX] | --without-claude) [--opencode FILE [--opencode-sha256 HEX]] [--arch amd64|arm64] (--from-release TAG | --archive FILE --checksums FILE)\n" +
 	"       cirak workspace apps pin DIR\n"
 
 // maxChecksumsBytes bounds checksums.txt read from a file.
@@ -88,6 +88,8 @@ func runAppsBuild(args []string, d appsDeps) int {
 	fs.Usage = func() { fmt.Fprint(d.stderr, appsUsage) }
 	out := fs.String("out", "", "the directory to make (absolute, it must not exist)")
 	claudePath := fs.String("claude", "", "the Claude Code binary you are licensed to use, copied into the volume (a regular file, not a link)")
+	openCodePath := fs.String("opencode", "", "the OpenCode program you run (your own copy), copied into the volume as bin/opencode (a regular ELF file, not a link; OC-C1, ADR-038 A19 part 2)")
+	openCodeSum := fs.String("opencode-sha256", "", "the sha256 of that program, when you know it: the command refuses a file with another sum")
 	withoutClaude := fs.Bool("without-claude", false, "make the parts only (the wrapper and the agent), with no Claude Code in them: for a template with no claude_cli; Cirak never brings Claude Code along")
 	claudeSum := fs.String("claude-sha256", "", "the sha256 of that binary, when you know it: the command refuses a file with another sum")
 	arch := fs.String("arch", d.goarch, "the architecture of the volume: amd64 or arm64 (default: this machine's)")
@@ -115,6 +117,9 @@ func runAppsBuild(args []string, d appsDeps) int {
 	case *claudeSum != "" && !isHex64(*claudeSum):
 		fmt.Fprintln(d.stderr, "cirak workspace apps: --claude-sha256 is 64 lower-case hex digits")
 		return 2
+	case *openCodeSum != "" && (*openCodePath == "" || !isHex64(*openCodeSum)):
+		fmt.Fprintln(d.stderr, "cirak workspace apps: --opencode-sha256 is 64 lower-case hex digits and goes with --opencode")
+		return 2
 	}
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(d.stderr, "cirak workspace apps: "+format+"\n", a...)
@@ -137,6 +142,16 @@ func runAppsBuild(args []string, d appsDeps) int {
 		}
 		if got := sha256Hex(claude); *claudeSum != "" && got != *claudeSum {
 			return fail("--claude %s has sha256 %s, not the %s you named", *claudePath, got, *claudeSum)
+		}
+	}
+	var openCode []byte // the operator's own OpenCode program (OC-C1): read first, like the Claude binary, before anything is downloaded
+	if *openCodePath != "" {
+		var err error
+		if openCode, err = readRegular(*openCodePath, 1<<30); err != nil {
+			return fail("--opencode %s: %v", *openCodePath, err)
+		}
+		if got := sha256Hex(openCode); *openCodeSum != "" && got != *openCodeSum {
+			return fail("--opencode %s has sha256 %s, not the %s you named", *openCodePath, got, *openCodeSum)
 		}
 	}
 	var parts []byte
@@ -166,19 +181,25 @@ func runAppsBuild(args []string, d appsDeps) int {
 		fmt.Fprintf(d.stdout, "checksum matched: %s has the sha256 %s that %s lists. This is NOT a verification: the signature of that checksums.txt was NOT checked here (cosign verify-blob, see the release notes).\n", asset, want, filepath.Base(*checksums))
 	}
 	if *withoutClaude {
-		res, err := docker.BuildPartsOnlyFor(parts, *out, *arch)
+		res, err := docker.BuildAppsDirWithOpenCode(parts, nil, false, openCode, *out, *arch)
 		if err != nil {
 			return fail("%v", err)
 		}
 		fmt.Fprintf(d.stdout, "made %s for %s: bin/cirak-ws-run, bin/cirak-ws-agent from %s, without Claude Code (Cirak does not bring it: a template that asks for claude_cli needs a build with --claude)\n", *out, res.Machine, asset)
+		if res.OpenCodeSHA256 != "" {
+			fmt.Fprintf(d.stdout, "bin/opencode (sha256 %s, your own copy: a template that asks for apps.opencode runs it)\n", res.OpenCodeSHA256)
+		}
 		fmt.Fprintf(d.stdout, "apps.volume pin:\n%s\n", res.Digest)
 		return 0
 	}
-	res, err := docker.BuildAppsDirFor(parts, claude, *out, *arch)
+	res, err := docker.BuildAppsDirWithOpenCode(parts, claude, true, openCode, *out, *arch)
 	if err != nil {
 		return fail("%v", err)
 	}
 	fmt.Fprintf(d.stdout, "made %s for %s: bin/cirak-ws-run, bin/cirak-ws-agent from %s, bin/claude (sha256 %s, your own copy: Cirak does not publish Claude Code)\n", *out, res.Machine, asset, res.ClaudeSHA256)
+	if res.OpenCodeSHA256 != "" {
+		fmt.Fprintf(d.stdout, "bin/opencode (sha256 %s, your own copy: a template that asks for apps.opencode runs it)\n", res.OpenCodeSHA256)
+	}
 	fmt.Fprintf(d.stdout, "apps.volume pin:\n%s\n", res.Digest)
 	return 0
 }

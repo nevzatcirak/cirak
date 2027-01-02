@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
+	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -61,6 +62,10 @@ func TestGetSessionPendingPermissionCountOnly(t *testing.T) {
 			}
 			if tc.wantCount > 0 && (sess.PendingPermissionCount == nil || *sess.PendingPermissionCount != tc.wantCount) {
 				t.Fatalf("count = %v want %d", sess.PendingPermissionCount, tc.wantCount)
+			}
+			// ASK-STUCK (#3217): a question that waits is told what can be done (no id, no native text); no question, no note
+			if (tc.wantCount > 0) != (sess.PendingPermissionNote != "") || (tc.wantCount > 0 && sess.PendingPermissionNote != execution.PendingNotVerifiedNote) {
+				t.Fatalf("note %q with count %d", sess.PendingPermissionNote, tc.wantCount)
 			}
 			raw, _ := json.Marshal(v)
 			for _, banned := range []string{secretText, "per_1", "per_2", "patterns", "pending_permission\""} {

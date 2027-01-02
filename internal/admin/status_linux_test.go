@@ -77,3 +77,25 @@ func TestAdminStatusCarriesTheUnresolvedExitedList(t *testing.T) {
 		t.Fatalf("a count-only reporter: %+v, %v", st, err)
 	}
 }
+
+type stubStatusRuns struct {
+	stubStatus
+	runs []execution.InFlightRun
+}
+
+func (s stubStatusRuns) InFlightRuns() []execution.InFlightRun { return s.runs }
+
+func TestAdminStatusCarriesTheInFlightRunList(t *testing.T) {
+	h := start(t, os.Geteuid(), &stubReleaser{})
+	want := execution.InFlightRun{SessionID: "opencode:ses_abc", ExecutionID: "112bc40e64d7f9b9f28cd647847fb2e2", Started: "2027-01-01T20:00:00Z", State: execution.InFlightNoAnswer}
+	h.srv.Status = stubStatusRuns{stubStatus{n: 1}, []execution.InFlightRun{want}}
+	st, err := CallStatusDetail(context.Background(), h.socket)
+	if err != nil || st.InFlight != 1 || len(st.InFlightRuns) != 1 || st.InFlightRuns[0] != want {
+		t.Fatalf("CallStatusDetail = %+v, %v; want the in-flight run list", st, err)
+	}
+	h.srv.Status = stubStatus{n: 1}
+	st, err = CallStatusDetail(context.Background(), h.socket)
+	if err != nil || st.InFlight != 1 || len(st.InFlightRuns) != 0 {
+		t.Fatalf("an old reporter: %+v, %v", st, err)
+	}
+}
