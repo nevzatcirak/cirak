@@ -33,7 +33,20 @@
   // the steps list of the page (V6-2, V6-2b): a station filters it; the steps of the live answer that the list has not come on top while the list is out of the reader's sight, else they wait behind "N new steps" and nothing moves
   var LI = doc.getElementById('as-list'), NW = doc.getElementById('as-new'), want = '', held = [], CAP = 30;
   function shown() { Array.prototype.forEach.call(LI.children, function (li) { li.hidden = !!want && li.getAttribute('data-st') !== want; }); }
-  function hm(at) { var t = new Date(at); return isNaN(t) ? '' : t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+  var LG = (doc.documentElement && doc.documentElement.lang) || undefined; // the hour is written in the page's language, as the time script writes the server's rows
+  function hm(at) { var t = new Date(at); return isNaN(t) ? '' : t.toLocaleTimeString(LG, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+  // the day headings are the reader's own days (the server's are UTC's, for a page with no script): rebuilt from the hours' own datetime, for the rows of the page and the ones that come
+  function days() {
+    var now = new Date(), prev = '', kids = Array.prototype.slice.call(LI.children);
+    kids.forEach(function (li) { if (li.className === 'as-day') { LI.removeChild(li); } });
+    kids.forEach(function (li) {
+      var tm = li.firstChild, d = tm && tm.getAttribute ? new Date(tm.getAttribute('datetime')) : null, k, name = '', h;
+      if (!d || isNaN(d) || li.className === 'as-day') { return; }
+      k = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+      if (k === 1) { name = LI.getAttribute('data-yday'); } else if (k > 1 || k < 0) { name = d.toLocaleDateString(LG, { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }); }
+      if (name !== prev) { prev = name; if (name) { h = D.el('li', name, 'as-day'); LI.insertBefore(h, li); } }
+    });
+  }
   function key(at, k) { return Date.parse(at) + '|' + k; }
   function put(list) {
     list.slice().reverse().forEach(function (s) {
@@ -42,10 +55,9 @@
       tm.textContent = hm(s.at); tm.setAttribute('datetime', s.at); m.className = 'as-m'; m.appendChild(D.el('span', L.sw(s, true), 'as-t'));
       li.appendChild(tm); li.appendChild(m); LI.insertBefore(li, LI.firstChild);
     });
-    var rows = 0; // the day headings are not steps: 30 steps are kept, and a heading with nothing under it goes
-    Array.prototype.forEach.call(LI.children, function (li) { if (li.getAttribute('data-st')) { rows++; } });
-    while (LI.lastChild && (rows > CAP || !LI.lastChild.getAttribute('data-st'))) { if (LI.lastChild.getAttribute('data-st')) { rows--; } LI.removeChild(LI.lastChild); }
-    held = []; NW.hidden = true; shown();
+    Array.prototype.slice.call(LI.children).forEach(function (li) { if (li.className === 'as-day') { LI.removeChild(li); } });
+    while (LI.children.length > CAP) { LI.removeChild(LI.lastChild); } // 30 steps are kept; the headings are made anew below
+    days(); held = []; NW.hidden = true; shown();
   }
   function reading() { var r = LI.getBoundingClientRect(); return r.top < (window.innerHeight || 0); }
   function steps() {
@@ -61,7 +73,7 @@
     if (!reading()) { put(fresh); return; }
     held = fresh; NW.textContent = fresh.length === 1 ? NW.getAttribute('data-new1') : NW.getAttribute('data-new').replace('{0}', fresh.length); NW.hidden = false;
   }
-  if (LI) { NW.addEventListener('click', function () { put(held); LI.scrollIntoView(); }); }
+  if (LI) { NW.addEventListener('click', function () { put(held); LI.scrollIntoView(); }); days(); }
   function face() {
     var k = a.face ? 'i' + a.face : 'l' + (a.letter || '?');
     if (k === fk) { return; }

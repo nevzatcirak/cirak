@@ -46,6 +46,17 @@ func (s Session) UpdatedAt() (t time.Time, ok bool) {
 	return time.UnixMilli(int64(*v.Updated)).UTC(), true
 }
 
+// CreatedAt is the native time.created (epoch milliseconds); ok is false when the session carries no usable value.
+func (s Session) CreatedAt() (t time.Time, ok bool) {
+	var v struct {
+		Created *float64 `json:"created"`
+	}
+	if len(s.Time) == 0 || json.Unmarshal(s.Time, &v) != nil || v.Created == nil || *v.Created <= 0 || *v.Created > 1e15 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(*v.Created)).UTC(), true
+}
+
 // CreatedByBridge reports the best-effort provenance label metadata.hb_origin ==
 // "bridge" (ADR-022 section 3.3). It is a label only: any client with direct
 // OpenCode access can write or strip it, so it is never an authority.

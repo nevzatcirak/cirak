@@ -124,7 +124,7 @@ func TestS5DetailListAndTwinShowDeclaredValuesAndTheDashOtherwise(t *testing.T) 
 		(*ex)[0].Usage = &Usage{Cost: f64(0.25), CostUnit: "USD"}
 	})
 	h := v2Handler(declared)
-	page := usageGet(t, h, "/session/opencode/"+declared.rows[0].ID)
+	page := usageGet(t, h, "/session/opencode/"+declared.rows[0].ID+"/details")
 	for _, want := range []string{"Tokens 12.3k in, 450 out", "Cost $0.5", "feat/x @ 0123456789ab", `id="h-branch"`, "Cost $0.25"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("detail page misses %q", want)
@@ -145,7 +145,7 @@ func TestS5DetailListAndTwinShowDeclaredValuesAndTheDashOtherwise(t *testing.T) 
 	if p := usageGet(t, none, "/api/state"); !strings.Contains(p, `"tokens_text":"—"`) && !strings.Contains(p, `"tokens_text":"—"`) {
 		t.Errorf("an undeclared session must show the dash in the twin: %s", p)
 	}
-	page = usageGet(t, none, "/session/opencode/"+declared.rows[0].ID)
+	page = usageGet(t, none, "/session/opencode/"+declared.rows[0].ID+"/details")
 	if !strings.Contains(page, "Tokens —") || !strings.Contains(page, "Cost —") {
 		t.Errorf("an undeclared session must show the dash chips")
 	}

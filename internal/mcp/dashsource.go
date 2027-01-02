@@ -191,6 +191,9 @@ func (d *dashSource) openCodeRow(v dashView, m Session, native opencode.Session)
 	if t, ok := native.UpdatedAt(); ok {
 		r.LastActivity = t
 	}
+	if t, ok := native.CreatedAt(); ok {
+		r.Created = t
+	}
 	// ADR-023 A2 S5: the branch and HEAD the discovery already inspected (no new read) and the usage the timeline last read (no new native call).
 	if m.Workspace != nil {
 		r.Branch, r.Head = m.Workspace.Branch, m.Workspace.Head
@@ -662,6 +665,11 @@ func (d *dashSource) claudeRow(v dashView, sess claudecode.Session) dashboard.Se
 			r.Title = title
 		}
 		r.LastActivity = at
+	}
+	for _, e := range execs { // the session began with the first run the Bridge knows of; a session of a terminal has none: zero
+		if !e.Started.IsZero() && (r.Created.IsZero() || e.Started.Before(r.Created)) {
+			r.Created = e.Started
+		}
 	}
 	// A session the Bridge never ran (one started in a terminal) has no record in its own history store. The names-only resolution already carries the
 	// transcript's modification time (an lstat; the transcript is never opened): the later of the two signals is the row's last activity (task #1099).

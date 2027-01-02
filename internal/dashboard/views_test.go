@@ -221,7 +221,7 @@ func TestEmptyAndFailingSources(t *testing.T) {
 		t.Errorf("failing list = %d %s", code, body)
 	}
 	checkSecurityHeaders(t, "503 list", hdr0)
-	code, body, hdr := fetch(NewHandler(&fakeSource{detailErr: errors.New("boom <b>")}, nil), "/session/opencode/ses_aaa")
+	code, body, hdr := fetch(NewHandler(&fakeSource{detailErr: errors.New("boom <b>")}, nil), "/session/opencode/ses_aaa"+"/details")
 	if code != http.StatusServiceUnavailable || strings.Contains(body, "boom") || hdr.Get("Retry-After") != "5" {
 		t.Errorf("failing detail = %d retry=%q %s (review #243 P3-1: Retry-After on the detail too)", code, hdr.Get("Retry-After"), body)
 	}
@@ -275,7 +275,7 @@ func TestDetailEscapesHostileValues(t *testing.T) {
 		Executions: []Execution{{ID: "</td><script>alert(3)</script>", State: "<b>s</b>", Started: t0, Updated: t0}},
 	}
 	h := NewHandler(&fakeSource{details: map[string]SessionDetail{"opencode/ses_x": d}}, nil)
-	code, body, hdr := fetch(h, "/session/opencode/ses_x")
+	code, body, hdr := fetch(h, "/session/opencode/ses_x"+"/details")
 	if code != http.StatusOK {
 		t.Fatalf("detail = %d", code)
 	}
@@ -297,7 +297,7 @@ func TestDetailShowsStateGuardCurrentExecutionAndTimeline(t *testing.T) {
 		},
 	}
 	h := NewHandler(&fakeSource{details: map[string]SessionDetail{"opencode/ses_aaa": d}}, nil)
-	_, body, _ := fetch(h, "/session/opencode/ses_aaa")
+	_, body, _ := fetch(h, "/session/opencode/ses_aaa"+"/details")
 	for _, want := range []string{"/opt/proj-x", "Held, running", "<code>exec_2</code>", `<span class="label">current</span>`, "exec_1", "Completed", "2026-11-12 11:04:11Z", "1 h 01 min", "Execution timeline"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("detail lacks %q:\n%s", want, body)
@@ -344,7 +344,7 @@ func TestDetailRefusalsAreFixedTextAnd404(t *testing.T) {
 		t.Errorf("%d invalid identifiers reached the Source", src.detailCalls)
 	}
 	// A well-formed but unlisted session asks the Source once and is 404 too.
-	code, body, _ := fetch(h, "/session/opencode/ses_unlisted")
+	code, body, _ := fetch(h, "/session/opencode/ses_unlisted"+"/details")
 	if code != http.StatusNotFound || body != notFoundText+"\n" || src.detailCalls != 1 {
 		t.Errorf("unlisted = %d %q (calls %d)", code, body, src.detailCalls)
 	}
@@ -358,7 +358,7 @@ func TestDetailRefusalsAreFixedTextAnd404(t *testing.T) {
 func TestDetailNeverRendersADifferentSessionThanRequested(t *testing.T) {
 	other := SessionDetail{Session: Session{Harness: "opencode", ID: "ses_other", Title: "secret", State: "idle"}}
 	h := NewHandler(&fakeSource{override: &other}, nil)
-	code, body, _ := fetch(h, "/session/opencode/ses_asked")
+	code, body, _ := fetch(h, "/session/opencode/ses_asked"+"/details")
 	if code != http.StatusNotFound || strings.Contains(body, "secret") {
 		t.Errorf("mismatched session = %d %s", code, body)
 	}
@@ -390,7 +390,7 @@ func TestRenderingCaps(t *testing.T) {
 	for i := 0; i < maxDetailRows+30; i++ {
 		d.Executions = append(d.Executions, Execution{ID: fmt.Sprintf("exec_%04d", i), State: "completed"})
 	}
-	_, body, _ = fetch(NewHandler(&fakeSource{details: map[string]SessionDetail{"opencode/ses_d": d}}, nil), "/session/opencode/ses_d")
+	_, body, _ = fetch(NewHandler(&fakeSource{details: map[string]SessionDetail{"opencode/ses_d": d}}, nil), "/session/opencode/ses_d"+"/details")
 	if n := strings.Count(body, "<td><code>exec_"); n != maxDetailRows {
 		t.Errorf("rendered %d executions, want %d", n, maxDetailRows)
 	}
@@ -401,7 +401,7 @@ func TestRenderingCaps(t *testing.T) {
 
 func TestHeadOnDetailAndMutatingMethodsOnEverySessionPath(t *testing.T) {
 	h := NewHandler(&fakeSource{details: map[string]SessionDetail{"opencode/ses_a": {Session: Session{Harness: "opencode", ID: "ses_a", State: "idle"}}}}, nil)
-	if rec := serve(h, http.MethodHead, "/session/opencode/ses_a", ""); rec.Code != http.StatusOK {
+	if rec := serve(h, http.MethodHead, "/session/opencode/ses_a/details", ""); rec.Code != http.StatusOK {
 		t.Errorf("HEAD detail = %d", rec.Code)
 	}
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {

@@ -132,7 +132,7 @@ func TestServedDiffIsRedactedByDefault(t *testing.T) {
 	src := redactingSource{}
 	h := dashboard.NewHandlerOptions(src, nil, dashboard.Options{})
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/session/opencode/ses_a", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/session/opencode/ses_a/details", nil))
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "sk-ant-abcdefgh12345678") || !strings.Contains(rec.Body.String(), "[redacted]") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}

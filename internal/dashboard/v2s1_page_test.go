@@ -83,7 +83,7 @@ func v2Pages(t *testing.T) map[string]string {
 	out := map[string]string{}
 	h := v2Handler(v2Src{full})
 	for name, target := range map[string]string{
-		"list": "/sessions", "list-archived": "/sessions?archived=1", "overview": "/", "detail": "/session/opencode/ses_demo0001", "audit": "/audit",
+		"list": "/sessions", "list-archived": "/sessions?archived=1", "overview": "/", "detail": "/session/opencode/ses_demo0001/details", "audit": "/audit",
 	} {
 		code, body, _ := v2Get(t, h, target)
 		if code != http.StatusOK {

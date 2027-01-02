@@ -172,21 +172,21 @@ func renderS2Pages(t *testing.T) map[string]string {
 		out[name] = body
 	}
 	for _, name := range []string{"healthy", "noprogress", "no-assistant", "no-evidence", "unreachable", "retrying", "retry-overdue", "provider-error", "tool-long", "wedged", "tool-stalled", "stale-tool", "unknown-words", "flag-only", "reason-only"} {
-		get("detail-live-"+name, s2Source(s2Liveness()[name], nil), "/session/opencode/ses_demo0001")
+		get("detail-live-"+name, s2Source(s2Liveness()[name], nil), "/session/opencode/ses_demo0001"+"/details")
 	}
-	get("detail-perm-unattributed", s2Source(s2Liveness()["healthy"], &PermissionSummary{Count: 1}), "/session/opencode/ses_demo0001")
-	get("detail-perm-attributed", s2Source(s2Liveness()["healthy"], &PermissionSummary{Count: 2, Attributed: true, Tool: "bash", Kind: "bash", PatternCount: 2, Digest: digest64}), "/session/opencode/ses_demo0001")
-	get("detail-no-liveness", s2Source(nil, nil), "/session/opencode/ses_demo0001")
-	get("detail-hostile", hostileSource(), "/session/opencode/ses_evil0001")
+	get("detail-perm-unattributed", s2Source(s2Liveness()["healthy"], &PermissionSummary{Count: 1}), "/session/opencode/ses_demo0001"+"/details")
+	get("detail-perm-attributed", s2Source(s2Liveness()["healthy"], &PermissionSummary{Count: 2, Attributed: true, Tool: "bash", Kind: "bash", PatternCount: 2, Digest: digest64}), "/session/opencode/ses_demo0001"+"/details")
+	get("detail-no-liveness", s2Source(nil, nil), "/session/opencode/ses_demo0001"+"/details")
+	get("detail-hostile", hostileSource(), "/session/opencode/ses_evil0001"+"/details")
 	get("turn", s2Source(s2Liveness()["healthy"], nil), "/session/opencode/ses_demo0001/turn/msg_turn_one")
 
 	noDiff := s2Source(s2Liveness()["healthy"], nil)
 	noDiff.workErr, noDiff.turns = errors.New("down"), nil
 	noDiff.turnsErr = errors.New("down")
-	get("detail-diff-unavailable", noDiff, "/session/opencode/ses_demo0001")
+	get("detail-diff-unavailable", noDiff, "/session/opencode/ses_demo0001"+"/details")
 	empty := s2Source(s2Liveness()["healthy"], nil)
 	empty.workDiff = DiffResult{}
-	get("detail-diff-empty", empty, "/session/opencode/ses_demo0001")
+	get("detail-diff-empty", empty, "/session/opencode/ses_demo0001"+"/details")
 
 	claude := Session{Harness: "claudecode", ID: "claudecode-4e59c1bd", Title: "Docs pass", Root: "/srv/demo/work/site/docs", State: "unknown", LastActivity: v2Now.Add(-time.Hour)}
 	claudeDetail := SessionDetail{Session: claude}

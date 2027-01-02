@@ -122,7 +122,7 @@ func TestTurnWithChangesShowsFilesFromTheFixture(t *testing.T) {
 func TestWorkingTreeIsTheDefaultAndNeverSaysNoChangesForAnEmptyAnswer(t *testing.T) {
 	src := diffSource(t)
 	h := NewHandler(src, nil)
-	code, body, _ := fetch(h, "/session/opencode/"+sesID)
+	code, body, _ := fetch(h, "/session/opencode/"+sesID+"/details")
 	if code != http.StatusOK || labelOf(body) == "" || !strings.Contains(body, "working tree (not per turn)") {
 		t.Fatalf("detail = %d\n%s", code, body)
 	}
@@ -134,7 +134,7 @@ func TestWorkingTreeIsTheDefaultAndNeverSaysNoChangesForAnEmptyAnswer(t *testing
 	// An empty array is ambiguous upstream (non-git, default branch): say so.
 	src2 := diffSource(t)
 	src2.workDiff = DiffResult{}
-	_, body, _ = fetch(NewHandler(src2, nil), "/session/opencode/"+sesID)
+	_, body, _ = fetch(NewHandler(src2, nil), "/session/opencode/"+sesID+"/details")
 	if !strings.Contains(body, "also what OpenCode returns for a non-git project") {
 		t.Errorf("an empty working-tree answer must carry its caveat:\n%s", body)
 	}
@@ -172,7 +172,7 @@ func TestFailingOrSlowNativeDiffIsUnavailableAndThePageRenders(t *testing.T) {
 	src.turnsErr = context.DeadlineExceeded
 	src.turnDiffErr = errors.New("native 500")
 	h := NewHandler(src, nil)
-	code, body, _ := fetch(h, "/session/opencode/"+sesID)
+	code, body, _ := fetch(h, "/session/opencode/"+sesID+"/details")
 	if code != http.StatusOK || !strings.Contains(body, `">`+LabelUnavailable+`</span>`) || strings.Contains(body, "boom") || strings.Contains(body, "leakedvalue") {
 		t.Fatalf("detail with failing reads = %d\n%s", code, body)
 	}
@@ -188,7 +188,7 @@ func TestFailingOrSlowNativeDiffIsUnavailableAndThePageRenders(t *testing.T) {
 	slow := diffSource(t)
 	slow.block = func(ctx context.Context) { <-ctx.Done() } // a native read that never returns
 	start := time.Now()
-	code, body, _ = fetch(NewHandler(slow, nil), "/session/opencode/"+sesID)
+	code, body, _ = fetch(NewHandler(slow, nil), "/session/opencode/"+sesID+"/details")
 	if el := time.Since(start); el > requestBound+2*time.Second {
 		t.Fatalf("a hung native read held the page for %v", el)
 	}
@@ -243,7 +243,7 @@ func TestCapsAndBinary(t *testing.T) {
 	t.Run("oversize file", func(t *testing.T) {
 		src := diffSource(t)
 		src.workDiff = DiffResult{Files: []DiffFile{{Path: "big.txt", HasPath: true, Patch: big(maxPatchPerFile + 5000), HasPatch: true, Additions: 1, Status: "modified"}}}
-		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID)
+		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID+"/details")
 		if !strings.Contains(body, fmt.Sprintf("truncated (per-file cap %d bytes", maxPatchPerFile)) {
 			t.Errorf("an oversize file is not marked truncated")
 		}
@@ -258,7 +258,7 @@ func TestCapsAndBinary(t *testing.T) {
 			files = append(files, DiffFile{Path: fmt.Sprintf("f%d.txt", i), HasPath: true, Patch: big(200 << 10), HasPatch: true, Additions: 1})
 		}
 		src.workDiff = DiffResult{Files: files}
-		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID)
+		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID+"/details")
 		if !strings.Contains(body, fmt.Sprintf("not shown: total cap of %d bytes reached", maxPatchTotal)) && !strings.Contains(body, "total cap") {
 			t.Errorf("the total cap is not marked")
 		}
@@ -273,7 +273,7 @@ func TestCapsAndBinary(t *testing.T) {
 			files = append(files, DiffFile{Path: fmt.Sprintf("n%03d.txt", i), HasPath: true, Patch: "@@ -1 +1 @@\n+a\n", HasPatch: true, Additions: 1})
 		}
 		src.workDiff = DiffResult{Files: files}
-		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID)
+		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID+"/details")
 		if n := strings.Count(body, `<details class="file"`); n != maxDiffFiles {
 			t.Errorf("%d files rendered, want %d", n, maxDiffFiles)
 		}
@@ -288,7 +288,7 @@ func TestCapsAndBinary(t *testing.T) {
 			{Path: "git.bin", HasPath: true, Patch: "Index: x\nBinary files a and b differ\n", HasPatch: true},
 			{Path: "latin1.bin", HasPath: true, Patch: "@@ -1 +1 @@\n+" + strings.Repeat("\xff\xfe", 200), HasPatch: true, Additions: 1},
 		}}
-		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID)
+		_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID+"/details")
 		if n := strings.Count(body, "binary file, not displayed"); n != 3 {
 			t.Errorf("%d binary notices, want 3", n)
 		}
@@ -311,7 +311,7 @@ func TestRedactionIsOnByDefaultWithNoConfig(t *testing.T) {
 		patch.WriteString("+" + s + "\n")
 	}
 	src.workDiff = DiffResult{Files: []DiffFile{{Path: "leak-sk-ant-FAKE0123456789abcdef.txt", HasPath: true, Patch: patch.String(), HasPatch: true, Additions: 9}}}
-	_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID)
+	_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID+"/details")
 	for _, s := range secrets {
 		core := strings.Split(s, "\n")[0]
 		if strings.Contains(body, core) {
@@ -331,7 +331,7 @@ func TestRedactionCoversATokenThatStraddlesTheCut(t *testing.T) {
 	patch := "@@ -1 +1 @@\n+" + strings.Repeat("y", maxPatchPerFile-len("@@ -1 +1 @@\n+")-10) + token // only 10 bytes of the token fit before the cut: too short for a pattern to match by itself + "\n" + strings.Repeat("tail\n", 100)
 	src := diffSource(t)
 	src.workDiff = DiffResult{Files: []DiffFile{{Path: "cut.txt", HasPath: true, Patch: patch, HasPatch: true, Additions: 1}}}
-	_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID)
+	_, body, _ := fetch(NewHandler(src, nil), "/session/opencode/"+sesID+"/details")
 	if strings.Contains(body, "sk-ant-") || strings.Contains(body, "Z9Z9Z9") {
 		t.Errorf("a token that straddles the per-file cut leaked a prefix")
 	}
@@ -353,7 +353,7 @@ func TestOperatorPatternsAddToTheDefaults(t *testing.T) {
 	}
 	src := diffSource(t)
 	src.workDiff = DiffResult{Files: []DiffFile{{Path: "a", HasPath: true, Patch: "@@ -1 +1 @@\n+corp-123456 and sk-ant-FAKE0123456789abcdef\n", HasPatch: true, Additions: 1}}}
-	_, body, _ := fetch(NewHandlerOptions(src, nil, Options{Redactor: red}), "/session/opencode/"+sesID)
+	_, body, _ := fetch(NewHandlerOptions(src, nil, Options{Redactor: red}), "/session/opencode/"+sesID+"/details")
 	if strings.Contains(body, "corp-123456") || strings.Contains(body, "sk-ant-") {
 		t.Errorf("operator pattern and defaults must both apply")
 	}
@@ -371,7 +371,7 @@ func TestDiffEscapesHostileNamesAndHunks(t *testing.T) {
 	}}}
 	src.turns = []Turn{{MessageID: turnX, Created: t0, State: TurnChanges}}
 	src.turnDiffs[turnX] = src.workDiff
-	for _, p := range []string{"/session/opencode/" + sesID, "/session/opencode/" + sesID + "/turn/" + turnX} {
+	for _, p := range []string{"/session/opencode/" + sesID + "/details", "/session/opencode/" + sesID + "/turn/" + turnX} {
 		_, body, _ := fetch(NewHandler(src, nil), p)
 		assertNoActiveContent(t, p, body)
 		if strings.Contains(body, "</pre><script>") {

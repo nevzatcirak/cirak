@@ -109,7 +109,7 @@ func TestTheDetailPageShowsTheQuestionEscapedRedactedAndCapped(t *testing.T) {
 	if strings.Contains(serve(h, http.MethodGet, "/session/claudecode/11111111-2222-4333-8444-555555555555", "").Body.String(), `id="h-wait"`) {
 		t.Error("a quiet session shows a waiting card")
 	}
-	if strings.Contains(serve(h, http.MethodGet, "/session/opencode/ses_aaa", "").Body.String(), `id="h-wait"`) {
+	if strings.Contains(serve(h, http.MethodGet, "/session/opencode/ses_aaa/details", "").Body.String(), `id="h-wait"`) {
 		t.Error("an OpenCode session shows a waiting card")
 	}
 }

@@ -79,7 +79,7 @@ func TestSlowNativeDiffReadDoesNotBlockASend(t *testing.T) {
 	go func() {
 		start := time.Now()
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/session/opencode/ses_slow1", nil))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/session/opencode/ses_slow1/details", nil))
 		done <- result{rec.Code, rec.Body.String(), time.Since(start)}
 	}()
 	select {

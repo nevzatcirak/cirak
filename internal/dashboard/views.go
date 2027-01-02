@@ -683,6 +683,10 @@ func (d *dash) detailHandler() http.Handler {
 			return
 		}
 		harness, id := parts[0], parts[1]
+		if len(parts) == 2 && harness == harnessOpenCode && !ArchivedShown(r.Context()) { // ONE-AGENT-2 (#3257): an OpenCode agent has the agent's page; the old session page is its Technical details
+			d.openCodeAgentPage(w, r, id)
+			return
+		}
 		// task #1455: the transcript is a Claude session's main view, so the session URL renders it; the details page keeps the old content, for every harness
 		if len(parts) == 2 && harness == harnessClaudeCode {
 			if _, ok := d.src.(TranscriptModelSource); ok {

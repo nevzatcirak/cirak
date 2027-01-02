@@ -389,15 +389,15 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </aside>{{end}}</div>
 </section>{{end}}{{with .TranscriptPart}}<section class="transcript-part cards" aria-labelledby="h-main">
 <h1 id="h-main">{{.Heading}}</h1>
-<p class="links"><a href="{{.BackHref}}">Back to the transcript</a> <span class="label">item <code>{{.Item}}</code> of session <code>{{.ID}}</code></span></p>
+<p class="links"><a href="{{.BackHref}}">{{t $.Lang "part.back"}}</a> <span class="label">{{t $.Lang "part.item"}} <code>{{.Item}}</code> {{t $.Lang "part.ofsession"}} <code>{{.ID}}</code></span></p>
 <div class="card">
 <p class="label">{{.Note}}</p>
 {{if .Recorded}}<pre class="msg-text" id="tr-part-text">{{.Text}}</pre>
-{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+{{if .Cut}}<p class="label">{{t $.Lang "part.cut" .PartLabel}}{{if not .Text}} {{t $.Lang "part.nocut"}}{{end}}</p>{{end}}{{else}}<p>{{t $.Lang "part.none" .PartLabel}}</p>{{end}}
 </div>
 {{with .Also}}<h2>{{.Heading}}</h2><div class="card">
 {{if .Recorded}}<pre class="msg-text">{{.Text}}</pre>
-{{if .Cut}}<p class="label">{{.PartLabel}} cut at 4 KiB.{{if not .Text}} It has no space or line break to cut at, so none of it is shown.{{end}}</p>{{end}}{{else}}<p>{{.PartLabel}} not recorded: the Bridge's history store holds none for this tool call.</p>{{end}}
+{{if .Cut}}<p class="label">{{t $.Lang "part.cut" .PartLabel}}{{if not .Text}} {{t $.Lang "part.nocut"}}{{end}}</p>{{end}}{{else}}<p>{{t $.Lang "part.none" .PartLabel}}</p>{{end}}
 </div>{{end}}
 </section>{{end}}
 {{if .BackHref}}<p><a href="{{.BackHref}}">Back to the session</a></p>{{end}}
@@ -437,7 +437,12 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{define "livemap"}}{{if .Home.LiveOn}}<section id="live" class="live" aria-labelledby="h-live" hidden><h2 id="h-live">{{t .Lang "v6.h.map"}}</h2>
 <p id="live-age" class="label" role="status" hidden></p><div id="live-map"><p id="live-more" class="label" role="status" hidden></p><svg id="live-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t .Lang "live.map.aria"}}"></svg></div>
 <script type="application/json" id="live-words">{{liveWords .Lang}}</script></section>{{end}}{{end}}
-{{define "v6row"}}<li><a class="row{{if .Running}} run{{end}}" href="{{.Href}}">{{if .FaceSrc}}<span class="face"><img src="{{.FaceSrc}}" alt="" width="44" height="44"></span>{{else}}<span class="face" aria-hidden="true">{{.Letter}}</span>{{end}}<span><b class="one">{{.Name}}</b><small class="one">{{.Where}}</small></span><span class="w"><span class="one{{if .NoJob}} soft{{end}}">{{.Job}}</span><small class="one{{if eq .Tone "act"}} act{{else if eq .Tone "bad"}} badt{{end}}">{{.Now}}</small></span><span class="t num">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="{{.Loc}}">{{.When}}</time>{{else}}{{.When}}{{end}}</span></a></li>{{end}}
+{{define "v6row"}}<li><a class="row{{if .Running}} run{{end}}" href="{{.Href}}">{{if .FaceSrc}}<span class="face"><img src="{{.FaceSrc}}" alt="" width="44" height="44"></span>{{else}}<span class="face" aria-hidden="true">{{.Letter}}</span>{{end}}
+<span><b class="one">{{.Name}}</b>
+<small class="one">{{.Where}}</small></span>
+<span class="w"><span class="one{{if .NoJob}} soft{{end}}">{{.Job}}</span>
+<small class="one{{if eq .Tone "act"}} act{{else if eq .Tone "bad"}} badt{{end}}">{{.Now}}</small></span>
+<span class="t num">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="{{.Loc}}">{{.When}}</time>{{else}}{{.When}}{{end}}</span></a></li>{{end}}
 {{define "perm"}}<span class="{{chipClass .Tone}}">{{.Label}}</span> {{template "parts" .Parts}}{{end}}
 {{define "parts"}}{{range .}}{{if eq .Kind "chip"}}<span class="{{chipClass .Tone}}">{{.Text}}</span>{{else if eq .Kind "code"}}<code>{{.Text}}</code>{{else if eq .Kind "time"}}<time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>, {{.Abs}}{{else if eq .Kind "abstime"}}<time datetime="{{.ISO}}" data-abs>{{.Abs}}</time>{{else}}{{.Text}}{{end}}{{end}}{{end}}{{define "livebadges"}}{{range .Badges}}<span class="{{chipClass .Tone}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Label}}</span> {{end}}{{end}}{{define "live"}}{{template "livebadges" .}}{{if .Text}}<span class="label">{{.Text}}</span>{{end}}{{end}}
 `))

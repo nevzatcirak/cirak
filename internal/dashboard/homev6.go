@@ -111,6 +111,17 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 			}
 		}
 	}
+	var agentNames []string // the raw names of the project agents: a session never takes one of them
+	for _, p := range m.Rows {
+		if projectName(p.Name) {
+			for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
+				for _, a := range ws.Agents {
+					agentNames = append(agentNames, a.Name)
+				}
+			}
+		}
+	}
+	given := d.sessionNames(ctx, agentNames) // one place, one pool: the map reads the same names
 	for _, s := range sessions {
 		if s.IsAgent || s.Archived {
 			continue
@@ -121,11 +132,14 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 			continue // a session nobody works on and that did not end today is not an agent of Home
 		}
 		r := v6Row{Href: s.Href, Kind: st.Kind, Running: st.Kind == StateWorks, at: at, Where: l.T("v6.nowhere")}
-		if s.Harness == "claudecode" {
+		if p := sessionPlace(s.Root); p != "" {
+			r.Where = p
+		} else if s.Harness == "claudecode" {
 			r.Where = l.T("v6.terminal")
 		}
-		r.Name = s.HarnessName
-		r.Letter = strings.ToUpper(firstLetter(r.Name))
+		nm := nameOf(given, s.ID, s.Title)
+		r.Name = displayName(nm)
+		r.FaceSrc, r.Letter = agentFace(nm)
 		r.Job, r.NoJob = l.T("home.table.nojob"), true
 		if t := cleanJobTitle(s.Title); t != "" {
 			r.Job, r.NoJob = cutAtWord(t, v6JobWords), false

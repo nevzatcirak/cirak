@@ -1080,5 +1080,17 @@
  "as.new": "{0} new steps",
  "as.new.one": "1 new step",
  "as.open": "Open",
- "as.earlier": "Earlier jobs"
+ "as.earlier": "Earlier jobs",
+ "part.input": "Input",
+ "part.output": "Output",
+ "part.heading": "{0} of a {1} call",
+ "part.back": "Back to the transcript",
+ "part.item": "item",
+ "part.ofsession": "of session",
+ "part.note": "Shown on request only, never inside the transcript page. Masking is best effort (known credential shapes and e-mail addresses); the 4 KiB cap is the limit.",
+ "part.cut": "{0} cut at 4 KiB.",
+ "part.nocut": "It has no space or line break to cut at, so none of it is shown.",
+ "part.none": "{0} not recorded: the Bridge's history store holds none for this tool call.",
+ "part.tool": "tool",
+ "as.details": "The session's own page"
 }

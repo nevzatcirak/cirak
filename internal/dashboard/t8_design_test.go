@@ -123,7 +123,7 @@ func TestTheOldSessionPageIsReachableAsDetails(t *testing.T) {
 	// a harness without a transcript keeps the old page at the session URL
 	op := Session{Harness: "opencode", ID: "ses_abc", Title: "OC", Root: "/srv/x", State: "idle", LastActivity: v2Now}
 	src := &fakeSource{rows: []Session{op}, details: map[string]SessionDetail{"opencode/ses_abc": {Session: op}}}
-	if code, b, _ := trGet(t, src, "/session/opencode/ses_abc"); code != 200 || !strings.Contains(b, `<section class="session cards"`) {
+	if code, b, _ := trGet(t, src, "/session/opencode/ses_abc/details"); code != 200 || !strings.Contains(b, `<section class="session cards"`) {
 		t.Errorf("opencode session page: %d", code)
 	}
 	// an unknown session is 404 on every one of the three URLs

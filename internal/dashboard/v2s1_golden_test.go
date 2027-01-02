@@ -50,7 +50,7 @@ func goldenPages(t *testing.T) map[string]string {
 		return "", false
 	}
 	_, pages["detail-opencode-full"], _ = v2Get(t, NewHandlerOptions(s2Source(nil, nil), nil, Options{Now: func() time.Time { return v2Now }, CodeLink: ocLink}),
-		"/session/opencode/ses_demo0001")
+		"/session/opencode/ses_demo0001/details")
 	// The Overview with executions (D50, desk item 1): the hero figure, the stacked state bar with its legend and the
 	// fleet timeline across all five execution states. Kept as its own golden next to the empty-state overview.html.
 	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/history")
@@ -60,7 +60,7 @@ func goldenPages(t *testing.T) map[string]string {
 		s.Branch, s.Head = "feat/console-usage", "0123456789abcdef0123456789abcdef01234567"
 		(*ex)[0].Usage = &Usage{Cost: f64(0.25), CostUnit: "USD"}
 	})
-	_, pages["detail-usage-declared"], _ = v2Get(t, v2Handler(declared), "/session/opencode/ses_demo0001")
+	_, pages["detail-usage-declared"], _ = v2Get(t, v2Handler(declared), "/session/opencode/ses_demo0001"+"/details")
 	_, pages["list-usage-declared"], _ = v2Get(t, v2Handler(declared), "/sessions")
 	return pages
 }

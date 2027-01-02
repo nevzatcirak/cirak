@@ -42,7 +42,7 @@ func sessionLinkPage(t *testing.T, opts Options, target string) string {
 func TestSessionLinkOfAnOpenCodeSessionCarriesHarnessAndSession(t *testing.T) {
 	var plain s5Calls
 	var sess sessionLinkCalls
-	body := sessionLinkPage(t, Options{CodeLink: plain.link, SessionLink: sess.link}, "/session/opencode/"+s5OC)
+	body := sessionLinkPage(t, Options{CodeLink: plain.link, SessionLink: sess.link}, "/session/opencode/"+s5OC+"/details")
 	m := s5LinkRe.FindStringSubmatch(body)
 	want := "https://code.example.test/?folder=/srv/proj&amp;harness=opencode&amp;session=opencode:" + s5OC
 	if m == nil || m[1] != want {
@@ -66,7 +66,7 @@ func TestSessionLinkOfAClaudeSessionCarriesHarnessAndSessionAndIsUnsetWithoutThe
 	}
 	// without SessionLink both harnesses keep the folder-only link
 	var plain2 s5Calls
-	for target, folder := range map[string]string{"/session/opencode/" + s5OC: "/srv/proj", "/session/claudecode/" + s5Claude: "/srv/claude-proj"} {
+	for target, folder := range map[string]string{"/session/opencode/" + s5OC + "/details": "/srv/proj", "/session/claudecode/" + s5Claude: "/srv/claude-proj"} {
 		body = sessionLinkPage(t, Options{CodeLink: plain2.link}, target)
 		if m := s5LinkRe.FindStringSubmatch(body); m == nil || m[1] != "https://code.example.test/?folder="+folder {
 			t.Fatalf("without SessionLink %s must stay folder-only: %v", target, m)
@@ -84,11 +84,11 @@ func TestSessionLinkOfAClaudeSessionCarriesHarnessAndSessionAndIsUnsetWithoutThe
 func TestSessionLinkFallsBackToTheFolderLinkAndNeverLinksAnUnlistedSession(t *testing.T) {
 	var plain s5Calls
 	var sess sessionLinkCalls
-	body := sessionLinkPage(t, Options{CodeLink: plain.link, SessionLink: sess.link}, "/session/opencode/ses_odd-id")
+	body := sessionLinkPage(t, Options{CodeLink: plain.link, SessionLink: sess.link}, "/session/opencode/ses_odd-id"+"/details")
 	if m := s5LinkRe.FindStringSubmatch(body); m == nil || m[1] != "https://code.example.test/?folder=/srv/odd" {
 		t.Fatalf("a refused session id must fall back to the folder link: %v", m)
 	}
-	body = sessionLinkPage(t, Options{CodeLink: plain.link, SessionLink: sess.link}, "/session/opencode/ses_unlisted")
+	body = sessionLinkPage(t, Options{CodeLink: plain.link, SessionLink: sess.link}, "/session/opencode/ses_unlisted"+"/details")
 	if s5LinkRe.MatchString(body) {
 		t.Fatalf("an unlisted session got a link:\n%s", body)
 	}
