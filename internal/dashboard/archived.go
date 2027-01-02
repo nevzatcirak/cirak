@@ -269,7 +269,7 @@ var archivedListTemplate = template.Must(template.New("archived").Funcs(langFunc
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
-<link rel="stylesheet" href="/look.css">
+<link rel="stylesheet" href="/v6.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
@@ -299,7 +299,7 @@ var archivedOneTemplate = template.Must(template.New("archivedone").Funcs(langFu
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
-<link rel="stylesheet" href="/look.css">
+<link rel="stylesheet" href="/v6.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>

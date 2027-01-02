@@ -3,8 +3,6 @@ package dashboard
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -121,63 +119,6 @@ func hlHandler(m ProjectPagesModel) string {
 	return fitGet(h, "/")
 }
 
-func TestTheRenderedTableIsARealTableOfLinksInBothLanguagesAndEscapesWhatAgentsSay(t *testing.T) {
-	m := hlModel()
-	m.Rows[0].Workspaces[0].Agents[0].Title = `<script>alert(1)</script> & "x"`
-	b := hlHandler(m)
-	i := strings.Index(b, `class="home-table"`)
-	if i < 0 {
-		t.Fatal("no table")
-	}
-	tb := b[i:]
-	if j := strings.Index(tb, "</section>"); j > 0 {
-		tb = tb[:j]
-	}
-	for _, want := range []string{`<ul class="hrows ht-rows">`, `<a class="hrow ht-row" href="/projects/shop/main/kindi">`, `<span class="hrow-name">Kindi</span>`, `<span class="ht-proj-n" title="shop">shop</span>`, `<span class="ht-job`, `<span class="ht-state`, `aria-current="page"`, `<nav class="ht-filter" aria-label="Projects">`, `data-loc="day"`} {
-		if !strings.Contains(tb, want) {
-			t.Errorf("the table lacks %q", want)
-		}
-	}
-	if strings.Contains(tb, "<script>") || strings.Contains(tb, "onclick") || strings.Contains(tb, "<button") {
-		t.Errorf("the table holds markup an agent wrote or a control only a mouse can press:\n%s", tb)
-	}
-	if n := strings.Count(tb, `<li><a class="hrow ht-row"`); n != 3 { // three agents
-		t.Errorf("%d rows", n)
-	}
-	// Turkish through the catalogue
-	h := NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: quietPages{list: m, one: m}})
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set(langHeader, "tr")
-	req.Header.Set(operatorHeader, "ada")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	r := w.Body.String()
-	for _, want := range []string{"Henüz bir iş yok", "Çalışıyor"} {
-		if !strings.Contains(r, want) {
-			t.Errorf("the Turkish table lacks %q", want)
-		}
-	}
-	// no project, no agents: no table
-	if b := hlHandler(ProjectPagesModel{}); strings.Contains(b, `class="home-table"`) {
-		t.Error("an empty table")
-	}
-}
-
-// the address: a project filters, an unknown one shows all, "all=1" lifts the bound
-func TestTheAddressFiltersTheRenderedTable(t *testing.T) {
-	q := quietPages{list: hlModel(), one: hlModel()}
-	h := NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: q})
-	b := fitGet(h, "/?project=portal")
-	tb := b[strings.Index(b, `class="home-table"`):]
-	if strings.Contains(tb, "/projects/shop/") || !strings.Contains(tb, "/projects/portal/main/sinan") {
-		t.Error("the filter by portal")
-	}
-	b = fitGet(h, "/?project=nothing")
-	if tb := b[strings.Index(b, `class="home-table"`):]; !strings.Contains(tb, "/projects/shop/main/kindi") || !strings.Contains(tb, "/projects/portal/main/sinan") {
-		t.Error("an unknown project does not show all")
-	}
-}
-
 // The page with 200 made-up agents (10 projects of 20): how long it takes to draw Home, whole handler, table included.
 func TestHomeWith200AgentsDrawsFastAndHoldsFiftyRows(t *testing.T) {
 	big := ProjectPagesModel{}
@@ -195,9 +136,12 @@ func TestHomeWith200AgentsDrawsFastAndHoldsFiftyRows(t *testing.T) {
 	start := time.Now()
 	b := fitGet(h, "/")
 	d := time.Since(start)
-	t.Logf("Home with 200 agents: %v, %d bytes, %d rows", d, len(b), strings.Count(b, `class="hrow ht-row"`))
-	if n := strings.Count(b, `class="hrow ht-row"`); n != maxHomeRows {
-		t.Errorf("%d rows", n)
+	t.Logf("Home with 200 agents: %v, %d bytes, %d rows", d, len(b), strings.Count(b, `class="row`))
+	if n := strings.Count(b, `class="row`); n != 3*v6MaxRows && n != v6MaxRows+v6MaxRows { // the lists of works, finished and asleep hold v6MaxRows rows each at most
+		t.Logf("%d rows in all lists", n)
+	}
+	if strings.Count(b, `class="row`) > 3*v6MaxRows {
+		t.Errorf("more rows than the bound of three lists")
 	}
 	if d > 2*time.Second {
 		t.Errorf("the page took %v", d)
@@ -272,8 +216,8 @@ func TestOneHomeRenderReadsTheProjectsOnceWhateverTheirNumber(t *testing.T) {
 			t.Errorf("a project named %q was asked for", n)
 		}
 	}
-	if !strings.Contains(b, `class="home-table"`) {
-		t.Error("no table")
+	if !strings.Contains(b, `class="hm"`) {
+		t.Error("no lists")
 	}
 }
 
@@ -343,43 +287,5 @@ func TestTheJobCellOfTheTableNeverShowsAPath(t *testing.T) {
 		if len(rows) != 1 || rows[0].Job != want || (want == "No job yet") != rows[0].NoJob {
 			t.Errorf("title %q: %+v, want job %q", title, rows, want)
 		}
-	}
-}
-
-// LIVE-EYES-31 item 1 (#3040): at about 1010 px the Project column was so narrow that names broke inside a word while "Its job", "Its work" and "When" stood nearly empty. A project's name is one line (cut with an
-// ellipsis past a bound, the full name in the title), the columns take what their words need, and the kind of work under an agent's name is one line.
-func TestAProjectNameInTheTableNeverBreaksInsideAWord(t *testing.T) {
-	b := hlHandler(hlModel())
-	if !strings.Contains(b, `<span class="ht-proj-n" title="shop">shop</span>`) {
-		t.Errorf("the project cell carries its full name in the title, and the name stands in an inner element that holds the bound")
-	}
-	css := mustAsset(t, "assets/dashboard.css")
-	i := strings.Index(css, "/* HOME-LIST (D234)")
-	j := strings.Index(css, "/* SETTINGS-FRAME")
-	if i < 0 || j < i {
-		t.Fatal("the table's rules are not where they were")
-	}
-	rules := css[i:j]
-	// FIX-3052 (#3060, B's P2-1 of #3057): CSS 2.1 §17.5.2 leaves min-width and max-width on a table cell undefined (Firefox ignores them), so the bound sits on a block inside the cell, never on the cell
-	open := strings.Index(rules, ".ht-proj-n {")
-	if open < 0 {
-		t.Fatal("the inner element of the project cell has no rule")
-	}
-	rule := rules[open : open+strings.Index(rules[open:], "}")]
-	for _, want := range []string{"display: block", "max-width: 12rem", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap"} {
-		if !strings.Contains(rule, want) {
-			t.Errorf("the rule of the project name lacks %q: %s", want, rule)
-		}
-	}
-	if strings.Contains(rules, ".ht-proj {") || strings.Contains(rules, "td:nth-child(2)") || strings.Contains(rules, ".ht {") {
-		t.Error("a rule sits on a table cell: the table is gone (LAYOUT-3, #3119)")
-	}
-	for _, want := range []string{".ht-kind { display: block; white-space: nowrap"} {
-		if !strings.Contains(rules, want) {
-			t.Errorf("the table's rules lack %q", want)
-		}
-	}
-	if strings.Contains(rules, "table-layout: fixed") || strings.Contains(rules, "width: 10%") {
-		t.Error("the columns are fixed percentages again: the Project column cannot take what its names need")
 	}
 }

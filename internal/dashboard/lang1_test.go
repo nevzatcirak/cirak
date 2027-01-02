@@ -37,7 +37,7 @@ func TestHomeAndTheFrameSpeakTurkishWhenTheGateSaysTr(t *testing.T) {
 	for _, want := range []string{
 		`<html lang="tr">`, `<title>Genel bakış - Cirak</title>`, `<a href="/" aria-current="page">Ana sayfa</a>`, `>Projeler</a>`, `>Geçmiş</a>`, `>Ayarlar</a>`,
 		`>İçeriğe geç</a>`, `<nav aria-label="Ana menü">`, `aria-label="Hesabınız, ada"`, `<h1 id="h-main">Sizi bekleyen iş yok</h1>`,
-		`class="home-status label">Sunucu sorunsuz, 4 ajan hazır</p>`, `>Chat&#39;ten bir iş başlatın</h2>`, `>Bu cümleyi kopyalayın</button>`, `>Devam etmeye hazır</h2>`, `>En son bitenler</h2>`,
+		`<p class="sub">Sunucu sorunsuz`, `>Çalışıyor</h2>`,
 		`<script type="application/json" id="i18n-words">`, `"today":"bugün"`,
 	} {
 		if !strings.Contains(oldNav(b), want) {
@@ -139,7 +139,7 @@ func TestDurationsAndStatesAreCatalogueWords(t *testing.T) {
 		}
 	}
 	b, _ := langGet(t, "/", "tr", operatorHeader, "ada")
-	if !strings.Contains(b, ">Durdu<") || strings.Contains(b, ">Idle<") || strings.Contains(b, ">Asleep<") || strings.Contains(b, ">Stopped<") { // HOME-WORDS: the words of D237 (2)
+	if !strings.Contains(b, ">Uykuda<") || strings.Contains(b, ">Idle<") || strings.Contains(b, ">Asleep<") || strings.Contains(b, ">Stopped<") { // V6-1: the four states, one source (D265)
 		t.Error("the idle agents' states are not Turkish")
 	}
 }

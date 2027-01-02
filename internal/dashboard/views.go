@@ -504,7 +504,7 @@ func (p page) Scripts() []string {
 	if p.OverviewPage && p.Home.HasCleanup() { // CLEAN-UP-REQUEST: the buttons of a request to clean up
 		out = append(out, "/"+scriptCleanup)
 	}
-	if p.OverviewPage && len(p.Home.Finished)+len(p.Home.Last)+len(p.Home.Rows) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
+	if p.OverviewPage && (len(p.Home.Finished)+len(p.Home.Last)+len(p.Home.Rows) > 0 || p.Home.V6.HasTimes) { // CONSOLE-S4 + V6-1: the times of Home in the reader's own zone
 		out = append(out, "/"+scriptTime)
 	}
 	return out

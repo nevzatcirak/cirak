@@ -21,6 +21,7 @@ var liveWordKeys = []string{
 	"live.state.working", "live.state.idle", "live.state.stopped",
 	"live.end.finished", "live.end.limit", "live.end.failed", "live.end.restart", "live.end.interrupted", "live.end.unknown",
 	"live.step.think", "live.step.read", "live.step.read.n", "live.step.write", "live.step.write.n", "live.step.command", "live.step.test", "live.step.test.failed", "live.step.net", "live.step.git", "live.step.helper", "live.step.message",
+	"live.past.think", "live.past.read", "live.past.read.n", "live.past.write", "live.past.write.n", "live.past.command", "live.past.test", "live.past.test.failed", "live.past.net", "live.past.git", "live.past.helper", "live.past.message", // V6-1: a step that is done is told in the past tense
 	"live.map.aria", "live.map.work", "live.map.more", "live.map.more.line", "live.list.all", "live.list.now", "live.old",
 	// LIVE-3: the stations of an agent's own map, its counters in words, the red of the tests
 	"live.st.message", "live.st.think", "live.st.files", "live.st.command", "live.st.test", "live.st.net", "live.st.git", "live.st.helper",
