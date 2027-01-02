@@ -153,3 +153,35 @@ func TestARealOverLimitMessageIsTheTooLargeErrorAndAHalvedWalkGoesBackToTheLarge
 }
 
 func errIsTooLarge(err error) bool { return err != nil && strings.Contains(err.Error(), "8 MiB") }
+
+// OC-BIG-2 (#3247, B's F8): the admission read goes back to the larger page size after a halved page, as the turn read does.
+func TestTheAdmissionReadGoesBackToTheLargeSizeAfterAHalvedPage(t *testing.T) {
+	six := func(id string) string {
+		return `{"info":{"id":"` + id + `","role":"assistant","sessionID":"ses_big","parentID":"msg_user","time":{"created":2,"completed":3}},"parts":[{"type":"text","text":"` + strings.Repeat("z", 6<<20) + `"}]}`
+	}
+	var all []string
+	for i := 0; i < 120; i++ {
+		switch i {
+		case 40:
+			all = append(all, six("msg_l_h1"))
+		case 41:
+			all = append(all, six("msg_l_h2"))
+		default:
+			all = append(all, plainMsg("msg_l"+strconv.Itoa(100000+i), "assistant", "msg_user", true))
+		}
+	}
+	var reads []int
+	c := pagedNative(t, all, &reads)
+	if _, err := readAdmissionHistory(context.Background(), pagerOnly{c}, "ses_big"); err != nil {
+		t.Fatal(err)
+	}
+	back := 0
+	for i := 1; i < len(reads); i++ {
+		if reads[i] == probeHistoryPage && reads[i-1] < probeHistoryPage {
+			back++
+		}
+	}
+	if back == 0 {
+		t.Errorf("after a halved page the admission read never went back to the larger size: %v", reads)
+	}
+}

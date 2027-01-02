@@ -157,3 +157,145 @@ func TestTheClientReadsABigUserMessageInEveryHistoryRead(t *testing.T) {
 }
 
 var _ = bytes.MinRead
+
+// OC-BIG-2 (#3247, B's P3-1 to P3-4 of #3239): a broken body is refused as the old decoder refused it; a skipped value that is deep does not refuse the page; the sentence "a message too large"
+// belongs to a read that went down to one message; the tests that B's mutants found missing.
+
+func TestABrokenBodyIsRefusedAsTheOldDecoderDid(t *testing.T) {
+	ok := `{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1}},"parts":[]}`
+	for name, body := range map[string]string{
+		"a word that begins with n":       `nope`,
+		"null with a letter more":         `nullx`,
+		"nul":                             `nul`,
+		"garbage after the end":           `[` + ok + `]garbage`,
+		"a second array after the end":    `[] []`,
+		"a comma before the end":          `[` + ok + `,]`,
+		"a comma before the end, empty":   `[,]`,
+		"a comma before the end of diffs": `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1},"summary":{"diffs":[{"file":"a"},]}},"parts":[]}]`,
+		"two commas":                      `[` + ok + `,,` + ok + `]`,
+	} {
+		if _, err := decodeMessages(strings.NewReader(body)); !errors.Is(err, ErrInvalidResponse) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, body := range map[string]string{"null": `null`, "null in blanks": " \n null \t", "the message": `[` + ok + `]`, "blanks after": `[` + ok + "] \n"} {
+		if _, err := decodeMessages(strings.NewReader(body)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := decodeMessage(strings.NewReader(ok + "x")); !errors.Is(err, ErrInvalidResponse) {
+		t.Errorf("a message with garbage after it: %v", err)
+	}
+}
+
+func deepValue(n int) string { return strings.Repeat(`{"a":`, n) + "1" + strings.Repeat("}", n) }
+
+func TestASkippedValueThatIsDeepDoesNotRefuseThePage(t *testing.T) {
+	deep := deepValue(300)
+	for name, body := range map[string]string{
+		"an unknown key of the message":   `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1}},"parts":[],"unknown":` + deep + `}]`,
+		"another key of the summary":      `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1},"summary":{"x":` + deep + `,"diffs":[]}},"parts":[]}]`,
+		"a key of a diff that is skipped": `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1},"summary":{"diffs":[{"file":"a","patch":` + deep + `}]}},"parts":[]}]`,
+	} {
+		msgs, err := decodeMessages(strings.NewReader(body))
+		if err != nil || len(msgs) != 1 {
+			t.Errorf("%s: %d messages, %v", name, len(msgs), err)
+		}
+	}
+	// a skipped value of 5000 levels is read without recursion and without holding it
+	huge := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1}},"parts":[],"unknown":` + deepValue(5000) + `}]`
+	if msgs, err := decodeMessages(strings.NewReader(huge)); err != nil || len(msgs) != 1 {
+		t.Errorf("5000 levels: %v", err)
+	}
+	// a value that is KEPT is still bounded in depth, and a skipped one that is cut is invalid
+	kept := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1},"x":` + deep + `},"parts":[]}]`
+	if _, err := decodeMessages(strings.NewReader(kept)); err == nil {
+		t.Error("a kept value of 300 levels was taken")
+	}
+	cut := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1}},"parts":[],"unknown":` + deep[:len(deep)-5]
+	if _, err := decodeMessages(strings.NewReader(cut)); !errors.Is(err, ErrInvalidResponse) {
+		t.Errorf("a cut skipped value: %v", err)
+	}
+}
+
+func TestWhatTheSummaryKeepsIsCountedAgainstTheBoundAndAnEscapeIsNotTheEndOfAString(t *testing.T) {
+	// four diffs whose FILE names are 3 MiB each: what is kept of the summary is over the 8 MiB bound
+	name := strings.Repeat("f", 3<<20)
+	var items []string
+	for i := 0; i < 4; i++ {
+		items = append(items, `{"file":"`+name+`","additions":1,"deletions":0}`)
+	}
+	body := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1},"summary":{"diffs":[` + strings.Join(items, ",") + `]}},"parts":[]}]`
+	if _, err := decodeMessages(strings.NewReader(body)); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("a summary of 12 MiB kept: %v", err)
+	}
+	// a skipped string with an escaped quote and an escaped backslash at its end: the value ends where the string ends
+	tricky := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1},"summary":{"diffs":[{"file":"a\"b\\","patch":"x\"}]}\\","additions":3}]}},"parts":[{"type":"text","text":"q\"r\\"}]}]`
+	msgs, err := decodeMessages(strings.NewReader(tricky))
+	if err != nil || len(msgs) != 1 || !strings.Contains(string(msgs[0].Info.Summary), `"additions":3`) || !strings.Contains(string(msgs[0].Parts[0]), `q\"r\\`) {
+		t.Fatalf("escapes: %v %v", err, msgs)
+	}
+	// a key of more than 256 bytes is not a key of OpenCode
+	long := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1}},"parts":[],"` + strings.Repeat("k", 300) + `":1}]`
+	if _, err := decodeMessages(strings.NewReader(long)); !errors.Is(err, ErrInvalidResponse) {
+		t.Errorf("a key of 300 bytes: %v", err)
+	}
+	// a message with no info is not a message
+	if _, err := decodeMessages(strings.NewReader(`[{"parts":[]}]`)); !errors.Is(err, ErrInvalidResponse) {
+		t.Errorf("no info: %v", err)
+	}
+}
+
+// ErrMessageTooLarge is what a read of ONE message that is over the bound answers (and is an ErrResponseTooLarge too); a page of many that is over it is the generic one
+func TestTheTooLargeSentenceBelongsToAReadOfOneMessage(t *testing.T) {
+	huge := `{"info":{"id":"msg_h","role":"assistant","sessionID":"ses_a","time":{"created":1,"completed":2}},"parts":[{"type":"text","text":"` + strings.Repeat("y", 9<<20) + `"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/message/msg_h") {
+			_, _ = io.WriteString(w, huge)
+			return
+		}
+		_, _ = io.WriteString(w, "["+huge+"]")
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, _, err = c.HistoryPage(ctx, "ses_a", 1, "")
+	if !errors.Is(err, ErrMessageTooLarge) || !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("one message: %v", err)
+	}
+	_, _, err = c.HistoryPage(ctx, "ses_a", 50, "")
+	if errors.Is(err, ErrMessageTooLarge) || !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("a page of many: %v", err)
+	}
+	if _, err = c.Message(ctx, "ses_a", "msg_h"); !errors.Is(err, ErrMessageTooLarge) {
+		t.Errorf("Message: %v", err)
+	}
+	if _, err = c.History(ctx, "ses_a"); errors.Is(err, ErrMessageTooLarge) || !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("the whole history: %v", err)
+	}
+}
+
+func TestASkippedValueWithCrossedBracketsIsInvalid(t *testing.T) {
+	for _, skipped := range []string{`{"a":[}`, `[{]`, `{"a":1]`, `[1}`} {
+		body := `[{"info":{"id":"msg_1","role":"user","sessionID":"ses_a","time":{"created":1}},"parts":[],"unknown":` + skipped + `}]`
+		if _, err := decodeMessages(strings.NewReader(body)); err == nil {
+			t.Errorf("%s was taken", skipped)
+		}
+	}
+}
+
+// the 8 MiB are the page's: two messages whose summaries keep 5 MiB each are over it together
+func TestWhatTwoSummariesKeepIsCountedTogether(t *testing.T) {
+	msg := func(id string) string {
+		return `{"info":{"id":"` + id + `","role":"user","sessionID":"ses_a","time":{"created":1},"summary":{"diffs":[{"file":"` + strings.Repeat("f", 5<<20) + `","additions":1}]}},"parts":[]}`
+	}
+	if _, err := decodeMessages(strings.NewReader("[" + msg("msg_1") + "]")); err != nil {
+		t.Fatalf("one of 5 MiB: %v", err)
+	}
+	if _, err := decodeMessages(strings.NewReader("[" + msg("msg_1") + "," + msg("msg_2") + "]")); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("two of 5 MiB: %v", err)
+	}
+}
