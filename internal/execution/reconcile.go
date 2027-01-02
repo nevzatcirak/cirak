@@ -285,6 +285,10 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	msgs, err := readTurnHistory(ctx, x.runner, x.native, messageID)
 	if err != nil {
 		x.noteHistoryFailure(executionID, err)
+		// OC-UNKNOWN (#3214): native says the run works (busy or retrying) and the run is still watched: one unreadable history is not "unknown". The state stays as it was, the liveness says the look failed.
+		if m.keepWhileBusy(ctx, x, statuses, err) {
+			return nil
+		}
 		return failed("OBSERVATION_UNAVAILABLE", "native history unavailable", err)
 	}
 	permissions, err := x.runner.Permissions(ctx)
@@ -524,10 +528,21 @@ func readTurnHistory(ctx context.Context, r Runner, session, userMessageID strin
 	}
 	var pages [][]opencode.Message
 	before := ""
+	limit := probeHistoryPage
 	for n := 0; ; n++ {
-		page, next, err := pager.HistoryPage(ctx, session, probeHistoryPage, before)
+		page, next, err := pager.HistoryPage(ctx, session, limit, before)
+		// OC-UNKNOWN (#3214): a page of messages with big outputs can outgrow the response cap: the same page is read again in half the size (a long turn must not fall out of the window), down to one message.
+		shrunk := false
+		for errors.Is(err, opencode.ErrResponseTooLarge) && limit > 1 {
+			limit /= 2
+			shrunk = true
+			page, next, err = pager.HistoryPage(ctx, session, limit, before)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if shrunk { // OC-BIG (#3235): the next page may be read at the larger size again (one big message does not make the whole walk small)
+			limit = probeHistoryPage
 		}
 		pages = append(pages, page)
 		if next == "" || holdsUserMessage(page, session, userMessageID) {
@@ -560,10 +575,20 @@ func readAdmissionHistory(ctx context.Context, r Runner, session string) ([]open
 	}
 	var out []opencode.Message
 	before := ""
+	limit := probeHistoryPage
 	for n := 0; n < admissionHistoryPages; n++ {
-		page, next, err := pager.HistoryPage(ctx, session, probeHistoryPage, before)
+		page, next, err := pager.HistoryPage(ctx, session, limit, before)
+		shrunk := false
+		for errors.Is(err, opencode.ErrResponseTooLarge) && limit > 1 { // OC-BIG (#3235): as the turn read: half the size, down to one message
+			limit /= 2
+			shrunk = true
+			page, next, err = pager.HistoryPage(ctx, session, limit, before)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if shrunk {
+			limit = probeHistoryPage
 		}
 		out = append(append([]opencode.Message(nil), page...), out...)
 		if next == "" || next == before {
@@ -663,4 +688,27 @@ func copyMessages(messages []opencode.Message) []opencode.Message {
 		}
 	}
 	return out
+}
+
+// keepWhileBusy is the answer of a look that could not read the history while the native status is busy or retry and the monitor is still on: it leaves state, error and unresolved as they are, counts
+// the look as "alive" (native says it works: the no-progress bound is not advanced by a read that failed), and writes the liveness block with the closed class of the failure. It returns false (the caller
+// fails the look as before) for every other case: the run is terminal, the watching is over, native is idle or absent, or the identity is in doubt (the class is not a read failure).
+func (m *Manager) keepWhileBusy(ctx context.Context, x *run, statuses map[string]opencode.Status, err error) bool {
+	st, ok := statuses[x.native]
+	if !ok || (st.Type != "busy" && st.Type != "retry") {
+		return false
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if terminal(x.view.State) || x.monitorDone || x.view.State == "unknown" || m.ctx.Err() != nil || ctx.Err() != nil {
+		return false
+	}
+	now := m.clock().UTC()
+	x.noteLookLocked(now, false, true, false, nil)
+	// the block of every failed native read (ADR-017 A2 S3: unavailable_since, HARNESS_UNREACHABLE after the window for a counting class), plus the closed class of this failure
+	l := m.nativeFailureLiveness(x, ctx, "OBSERVATION_UNAVAILABLE", err)
+	l.LastLookFailed = historyFailureClass(err)
+	m.setLiveness(x, l)
+	x.setViewLocked(func(v *Execution) { v.Updated = now })
+	return true
 }

@@ -215,7 +215,10 @@ var (
 	ErrTransport        = errors.New("opencode transport unavailable or request canceled")
 	ErrResponseRead     = errors.New("opencode response read failed")
 	ErrResponseTooLarge = errors.New("opencode response exceeds 8 MiB")
-	ErrInvalidResponse  = errors.New("invalid opencode JSON response")
+	// ErrMessageTooLarge is what a read of ONE message answers when that message is over the bounds (OC-BIG-2, #3247); it is an ErrResponseTooLarge too (errors.Is), so every caller that knew the
+	// generic one still does. A page of many messages that is over the bound is the generic error alone: a smaller page reads it.
+	ErrMessageTooLarge error = messageTooLarge{}
+	ErrInvalidResponse       = errors.New("invalid opencode JSON response")
 )
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -261,6 +264,26 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	return c.doHeaders(ctx, method, path, body, out, nil)
 }
 func (c *Client) doHeaders(ctx context.Context, method, path string, body, out any, headers *http.Header) error {
+	return c.doConsume(ctx, method, path, body, headers, func(res io.Reader) error {
+		if out == nil {
+			return nil
+		}
+		data, err := io.ReadAll(io.LimitReader(res, (8<<20)+1))
+		if err != nil {
+			return ErrResponseRead
+		}
+		if len(data) > 8<<20 {
+			return ErrResponseTooLarge
+		}
+		if err = json.Unmarshal(data, out); err != nil {
+			return ErrInvalidResponse
+		}
+		return nil
+	})
+}
+
+// doConsume sends the request and hands the body of a 2xx answer to consume (which decides how much of it is read).
+func (c *Client) doConsume(ctx context.Context, method, path string, body any, headers *http.Header, consume func(io.Reader) error) error {
 	u := *c.base
 	parts := strings.SplitN(path, "?", 2)
 	u.Path = parts[0]
@@ -301,20 +324,7 @@ func (c *Client) doHeaders(ctx context.Context, method, path string, body, out a
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return &HTTPError{Status: res.StatusCode}
 	}
-	if out == nil {
-		return nil
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
-	if err != nil {
-		return ErrResponseRead
-	}
-	if len(data) > 8<<20 {
-		return ErrResponseTooLarge
-	}
-	if err = json.Unmarshal(data, out); err != nil {
-		return ErrInvalidResponse
-	}
-	return nil
+	return consume(res.Body)
 }
 func (c *Client) List(ctx context.Context) ([]Session, error) { return c.ListLimit(ctx, 0) }
 
@@ -372,7 +382,7 @@ func (c *Client) History(ctx context.Context, id string) ([]Message, error) {
 		return nil, errors.New("invalid native session ID")
 	}
 	var m []Message
-	e := c.do(ctx, "GET", "/session/"+id+"/message", nil, &m)
+	e := c.doConsume(ctx, "GET", "/session/"+id+"/message", nil, nil, func(r io.Reader) (err error) { m, err = decodeMessages(r); return })
 	return m, e
 }
 func (c *Client) Status(ctx context.Context) (map[string]Status, error) {
@@ -483,7 +493,10 @@ func (c *Client) HistoryPage(ctx context.Context, id string, limit int, before s
 	}
 	var m []Message
 	var headers http.Header
-	e := c.doHeaders(ctx, "GET", "/session/"+id+"/message?"+q.Encode(), nil, &m, &headers)
+	e := c.doConsume(ctx, "GET", "/session/"+id+"/message?"+q.Encode(), nil, &headers, func(r io.Reader) (err error) { m, err = decodeMessages(r); return })
+	if limit == 1 && errors.Is(e, ErrResponseTooLarge) { // OC-BIG-2: a read of ONE message that is over the bound says so; a page of many does not
+		e = ErrMessageTooLarge
+	}
 	if len(m) > limit {
 		return nil, "", errors.New("upstream ignored history bound")
 	}
@@ -501,7 +514,10 @@ func (c *Client) Message(ctx context.Context, id, messageID string) (Message, er
 	if !ValidID(id, "ses") || !ValidID(messageID, "msg") {
 		return m, errors.New("invalid native session or message ID")
 	}
-	e := c.do(ctx, "GET", "/session/"+id+"/message/"+messageID, nil, &m)
+	e := c.doConsume(ctx, "GET", "/session/"+id+"/message/"+messageID, nil, nil, func(r io.Reader) (err error) { m, err = decodeMessage(r); return })
+	if errors.Is(e, ErrResponseTooLarge) {
+		e = ErrMessageTooLarge
+	}
 	return m, e
 }
 
@@ -547,3 +563,8 @@ func (c *Client) Children(ctx context.Context, id string) ([]Session, error) {
 	}
 	return out, nil
 }
+
+type messageTooLarge struct{}
+
+func (messageTooLarge) Error() string        { return "opencode message exceeds the 8 MiB bound of one read" }
+func (messageTooLarge) Is(target error) bool { return target == ErrResponseTooLarge }

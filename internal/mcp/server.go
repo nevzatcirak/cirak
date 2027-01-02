@@ -519,6 +519,12 @@ func envelope(err error) *execution.Error {
 		}
 		return &execution.Error{Code: code, Message: h.Error()}
 	}
+	if errors.Is(err, opencode.ErrMessageTooLarge) { // OC-BIG (#3235): said as it is, never as "unavailable"; OC-BIG-2: only where the read went down to ONE message
+		return &execution.Error{Code: "UPSTREAM_FAILURE", Message: "the session's history has a message too large to be read (over 8 MiB of text the Bridge keeps of one message); it cannot be watched or continued from here"}
+	}
+	if errors.Is(err, opencode.ErrResponseTooLarge) { // a page or a whole history over the bound: a smaller read is not refused
+		return &execution.Error{Code: "UPSTREAM_FAILURE", Message: "the answer of OpenCode is too large to be read in one piece; read_session_history with a smaller limit reads it in parts"}
+	}
 	return &execution.Error{Code: "UPSTREAM_FAILURE", Message: "upstream unavailable or request canceled"}
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

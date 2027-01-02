@@ -80,11 +80,11 @@ func TestEveryPageAsksTheSameStateForTheSameAgents(t *testing.T) {
 	if strings.Contains(hrun, "Turing") || !strings.Contains(cards, "Turing") {
 		t.Error("who waits is in the list of who works, or not under \"Waits for you\"")
 	}
-	if !strings.Contains(body, `<h1 id="h-main">1 agent works, one thing waits for you</h1>`) && !strings.Contains(body, "1 agent works") {
+	if !strings.Contains(body, `<h1 id="h-main">One agent works, one thing waits for you</h1>`) && !strings.Contains(body, "One agent works") {
 		t.Error("the title's number is not the number of the list of who works")
 	}
 	// the title is the answer
-	if !strings.Contains(body, `<h1 id="h-main">1 agent works</h1>`) && !strings.Contains(body, "1 agent works") {
+	if !strings.Contains(body, `<h1 id="h-main">One agent works</h1>`) && !strings.Contains(body, "One agent works") {
 		t.Errorf("the title: %.300s", body)
 	}
 }
@@ -270,7 +270,7 @@ func TestWhoWaitsHasACardWithTheAgentsNameAndTheListOfWorksHoldsOnlyWhoWorks(t *
 	if strings.Count(works, "<li>") != 1 || !strings.Contains(works, "Shannon") || strings.Contains(works, "Lovelace") || strings.Contains(works, "Turing") {
 		t.Errorf("Works holds who does not work: %s", works)
 	}
-	if !strings.Contains(body, `<span>1</span>`) || !strings.Contains(body, "1 agent works, six things wait for you") {
+	if !strings.Contains(body, `<span>1</span>`) || !strings.Contains(body, "One agent works, six things wait for you") {
 		t.Errorf("the title and the number of Works: %s %.200s", regexp.MustCompile(`<h1[^>]*>[^<]*`).FindString(body), works)
 	}
 	if strings.Contains(works, "Working for") {
