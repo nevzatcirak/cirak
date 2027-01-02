@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/owner"
@@ -44,9 +45,13 @@ type workspaceEnsurer struct {
 	// publishWhys (PUBLISH-WHY-EARLY, #2775) says every word that stops a publication of a project now (the publisher's own gate run to its end), for the answer of create_session; nil: none are told.
 	publishWhys func(ctx context.Context, project string) []mcp.PublishReason
 	p           workspaceCreator
-	bridge      string
-	state       string
-	roots       map[string]string // templated lifecycle root path -> template name
+	// openCode is the provider's endpoint of a running workspace's OpenCode (OC-C2); nil: the Bridge makes no OpenCode agent in a workspace. ocMu makes the choice of an agent's name and the making of its
+	// workspace one step at a time: two creates must not pick the same free name (one OpenCode agent for each container, D266 (c)).
+	openCode func(ctx context.Context, id workspace.ID) (workspace.Endpoint, error)
+	ocMu     sync.Mutex
+	bridge   string
+	state    string
+	roots    map[string]string // templated lifecycle root path -> template name
 	// timeout bounds the provider calls of one ensure, whatever the caller's context is (a Docker call that hangs must not hold a root's lock for ever).
 	timeout time.Duration
 	// seedTimeout bounds the seed step alone: a copy of a large project takes longer than timeout (R1821-A P3-2), and what follows the seed gets a fresh timeout.
@@ -1101,9 +1106,105 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 	return dir, string(id), v, nil
 }
 
+// ProjectOpenCodeAgent makes a NEW workspace of the project for a NEW OpenCode agent (mcp.OpenCodeAgentWorkspaces, OC-C2, D266 (c)): its name is a craft of the list, free among the project's
+// workspaces, and it is the workspace's name AND its first agent's name (the seed makes that agent). A project with no live main, or at its number of workspaces, is refused as for any further name
+// (the words say where the number is set). A workspace that already existed under the chosen name is never taken: one OpenCode agent for each container.
+func (c createWorkspaces) ProjectOpenCodeAgent(ctx context.Context, root, subdir string) (string, string, mcp.WorkspaceView, error) {
+	e := c.e
+	if e.openCode == nil {
+		return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_opencode_not_wired", Err: errEnsureRefused}
+	}
+	e.ocMu.Lock()
+	defer e.ocMu.Unlock()
+	cctx, cancel := context.WithTimeout(ctx, e.timeout)
+	list, err := e.p.List(cctx)
+	cancel()
+	if err != nil {
+		return "", "", mcp.WorkspaceView{}, c.refusal(err)
+	}
+	name := pickOpenCodeAgentName(list, root, mcp.AgentWords(ctx))
+	if name == "" {
+		return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_names_full", Err: errEnsureRefused}
+	}
+	_, id, v, err := c.ProjectNamedWorkDir(ctx, root, name, name, subdir)
+	if err != nil {
+		return "", "", mcp.WorkspaceView{}, err
+	}
+	if !v.Created || v.Agent != name || v.Name != name {
+		// not a workspace made for this agent now (it existed, or the seed made another agent): never shared with it
+		return "", "", mcp.WorkspaceView{}, &mcp.WorkspaceError{Reason: "workspace_agent_layout", Err: errEnsureRefused}
+	}
+	return name, id, v, nil
+}
+
+// pickOpenCodeAgentName is a craft of the list by the plain words of the title, not the name of any live workspace of the project (its root), `main` included; "" when the list is used up.
+func pickOpenCodeAgentName(list []workspace.Workspace, root string, words []string) string {
+	taken := map[string]bool{"main": true}
+	for _, w := range list {
+		if w.Root == root && w.Status != workspace.StatusDeleted {
+			taken[w.Binding.Name()] = true
+		}
+	}
+	return crafts.Pick(words, func(n string) bool { return taken[n] })
+}
+
+// OpenCodeClient is the client of the workspace's OpenCode (mcp.OpenCodeAgentWorkspaces): the provider's endpoint (a Unix socket and a credential file; the Bridge reads the password of its own
+// workspace here, it is never logged or told), and the server is given up to openCodeReady to answer (it starts with the container).
+func (c createWorkspaces) OpenCodeClient(ctx context.Context, wsID string) (*opencode.Client, error) {
+	e := c.e
+	if e.openCode == nil {
+		return nil, &mcp.WorkspaceError{Reason: "workspace_opencode_not_wired", Err: errEnsureRefused}
+	}
+	ep, err := e.openCode(ctx, workspace.ID(wsID))
+	if err != nil {
+		return nil, c.refusal(err)
+	}
+	cl, err := openCodeClientOf(ep)
+	if err != nil {
+		return nil, &mcp.WorkspaceError{Reason: "workspace_opencode_not_wired", Err: err}
+	}
+	deadline := time.Now().Add(openCodeReady)
+	for {
+		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_, err := cl.List(rctx)
+		cancel()
+		if err == nil {
+			return cl, nil
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return nil, &mcp.WorkspaceError{Reason: "workspace_unavailable", Err: err}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(openCodeReadyStep):
+		}
+	}
+}
+
+// openCodeReady is how long the server of a new workspace's OpenCode is waited for; openCodeReadyStep the time between two looks.
 var (
-	_ mcp.ProjectAgentWorkspaces = createWorkspaces{}
-	_ mcp.ProjectNamedWorkspaces = createWorkspaces{}
+	openCodeReady     = 60 * time.Second
+	openCodeReadyStep = time.Second
+)
+
+// openCodeClientOf builds the client of an endpoint of the provider: `unix://<socket>` and a credential file (the password, one line). Anything else is refused.
+func openCodeClientOf(ep workspace.Endpoint) (*opencode.Client, error) {
+	sock, ok := strings.CutPrefix(ep.URL, "unix://")
+	if !ok || ep.Credential == "" {
+		return nil, errors.New("the endpoint is not a unix socket with a credential")
+	}
+	b, err := os.ReadFile(ep.Credential)
+	if err != nil {
+		return nil, errors.New("the credential of the workspace's OpenCode cannot be read")
+	}
+	return opencode.NewUnix(sock, "opencode", strings.TrimSpace(string(b)))
+}
+
+var (
+	_ mcp.ProjectAgentWorkspaces  = createWorkspaces{}
+	_ mcp.OpenCodeAgentWorkspaces = createWorkspaces{}
+	_ mcp.ProjectNamedWorkspaces  = createWorkspaces{}
 )
 
 // seededBranch is the branch name of the repository in work/ (`ref: refs/heads/<name>` in .git/HEAD), or "" when it is not one (a detached HEAD, a file of another shape, any error). The

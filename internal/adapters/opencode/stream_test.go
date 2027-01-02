@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -157,3 +158,33 @@ func TestTheClientReadsABigUserMessageInEveryHistoryRead(t *testing.T) {
 }
 
 var _ = bytes.MinRead
+
+// OC-C2 (#3242): the client of a workspace's OpenCode goes over the unix socket the provider gives, with the Basic credential, and reads the same answers.
+func TestTheUnixClientTalksOverTheSocketWithTheCredential(t *testing.T) {
+	dir := t.TempDir()
+	sock := dir + "/oc.sock"
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skip("no unix sockets here: " + err.Error())
+	}
+	var gotUser, gotPass string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, _ = r.BasicAuth()
+		_, _ = io.WriteString(w, `[{"id":"ses_w1","directory":"/work/turing","title":"t"}]`)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	c, err := NewUnix(sock, "opencode", "pw-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.List(context.Background())
+	if err != nil || len(list) != 1 || list[0].ID != "ses_w1" || gotUser != "opencode" || gotPass != "pw-123" {
+		t.Fatalf("%v %v %q %q", list, err, gotUser, gotPass)
+	}
+	for _, bad := range []string{"", "relative.sock", "/a/../b.sock", "/a\n/b"} {
+		if _, err := NewUnix(bad, "u", "p"); err == nil {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+}
