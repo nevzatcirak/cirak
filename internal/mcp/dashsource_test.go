@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,15 +29,16 @@ const dashClaude = "claudecode:00000000-0000-4000-8000-000000000001"
 // dashNative is a fake native OpenCode that records every request. Sessions live in
 // root; ses_out is outside every allowed root (FORBIDDEN), ses_gone answers 404.
 type dashNative struct {
-	t        *testing.T
-	root     string
-	outside  string
-	mu       sync.Mutex
-	requests []string
-	hold     chan struct{} // when non-nil, diff reads block until it closes or the request ends
-	history  func(id string) string
-	message  func(id, mid string) (body string, ok bool) // GET /session/<id>/message/<mid> (ADR-031 S4 expand)
-	down     atomic.Bool                                 // when set, every request answers 503 (the harness is unreachable)
+	t             *testing.T
+	root          string
+	outside       string
+	mu            sync.Mutex
+	requests      []string
+	hold          chan struct{} // when non-nil, diff reads block until it closes or the request ends
+	history       func(id string) string
+	tooLargeAbove int                                         // OC-UNKNOWN (#3214): when set, the unpaged message read and a page above this many messages answer 413 (the response cap)
+	message       func(id, mid string) (body string, ok bool) // GET /session/<id>/message/<mid> (ADR-031 S4 expand)
+	down          atomic.Bool                                 // when set, every request answers 503 (the harness is unreachable)
 }
 
 func (n *dashNative) log() []string {
@@ -99,7 +101,44 @@ func (n *dashNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(p, "/message"):
 		id := strings.TrimSuffix(strings.TrimPrefix(p, "/session/"), "/message")
 		if n.history != nil {
-			_, _ = w.Write([]byte(n.history(id)))
+			body := n.history(id)
+			q := r.URL.Query()
+			if n.tooLargeAbove != 0 && q.Get("limit") == "" { // the unpaged read of a long session: the response cap (OC-UNKNOWN #3214)
+				w.WriteHeader(413)
+				return
+			}
+			if lim, err := strconv.Atoi(q.Get("limit")); err == nil { // the paged read: the newest `limit` messages before the cursor, as the installed API serves it
+				var all []json.RawMessage
+				if json.Unmarshal([]byte(body), &all) == nil {
+					if n.tooLargeAbove != 0 && lim > n.tooLargeAbove {
+						w.WriteHeader(413)
+						return
+					}
+					end := len(all)
+					if before := q.Get("before"); before != "" {
+						end = -1
+						for i, m := range all {
+							if strings.Contains(string(m), `"id":"`+before+`"`) {
+								end = i
+							}
+						}
+						if end < 0 {
+							w.WriteHeader(400)
+							return
+						}
+					}
+					start := max(end-lim, 0)
+					if start > 0 {
+						var mm struct{ Info struct{ ID string } }
+						_ = json.Unmarshal(all[start], &mm)
+						w.Header().Set("X-Next-Cursor", mm.Info.ID)
+					}
+					out, _ := json.Marshal(all[start:end])
+					_, _ = w.Write(out)
+					return
+				}
+			}
+			_, _ = w.Write([]byte(body))
 			return
 		}
 		_, _ = w.Write([]byte(`[]`))
@@ -563,5 +602,35 @@ func TestDashboardSourceListWithTheClaudeAdapterEnabled(t *testing.T) {
 	}
 	if n.count("claudecode") != 0 || n.count(claudeUUID) != 0 {
 		t.Fatalf("a claudecode: ID reached the native client: %v", n.log())
+	}
+}
+
+// OC-UNKNOWN (#3214, item 4): "turn list unavailable (error)" on the session page was the unpaged read of the whole history, which a long session outgrows (the response cap). The turns are listed
+// through pages (and a page that is too large is read again smaller): the same session lists, and the newest maxDashTurns are kept in order.
+func TestTheTurnListOfALongSessionIsReadInPagesNotInOneResponse(t *testing.T) {
+	s, n := newDashServer(t, []string{"ses_a"}, nil)
+	n.history = func(string) string {
+		var b []string
+		for i := 0; i < 700; i++ {
+			b = append(b, userMsg(fmt.Sprintf("msg_%05d", i), ""), fmt.Sprintf(`{"info":{"id":"msg_a%05d","role":"assistant","time":{"created":1}},"parts":[]}`, i))
+		}
+		return messages(b...)
+	}
+	n.tooLargeAbove = 40
+	src := s.DashboardSource(nil)
+	turns, err := src.SessionTurns(context.Background(), "opencode", "ses_a")
+	if err != nil || len(turns) != 700 || turns[0].MessageID != "msg_00000" || turns[699].MessageID != "msg_00699" {
+		t.Fatalf("%d turns, %v", len(turns), err)
+	}
+	for i := 1; i < len(turns); i++ {
+		if turns[i].MessageID <= turns[i-1].MessageID {
+			t.Fatalf("not in order at %d", i)
+		}
+	}
+	// too large at every size: unavailable, not a loop
+	n.tooLargeAbove = -1
+	n.history = func(string) string { return messages(userMsg("msg_1", "")) }
+	if _, err := src.SessionTurns(context.Background(), "opencode", "ses_a"); err == nil {
+		t.Error("a read that is too large at every size answered")
 	}
 }
