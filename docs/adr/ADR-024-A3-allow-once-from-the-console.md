@@ -1,12 +1,24 @@
-# ADR-024 Amendment A3: Allow one request once from the console (PROPOSED, D268)
+# ADR-024 Amendment A3: Allow one request once from the console (PROPOSED, D268, D269)
 
-Date: 2027-01-02. Status: **PROPOSED** (task #3218, D268). A design note: it writes no code, changes no default and no D-item. Nothing here is
-enabled until the maintainer answers section 9 and the parts of section 8 are merged. Amends [ADR-024](ADR-024-permission-relay.md) and takes the
-place of Part 1 of [ADR-040](ADR-040-console-permissions-and-live-view.md) (PROPOSED) for OpenCode; ADR-040's live view (Part 2) is not touched.
+Date: 2027-01-02. Status: **PROPOSED** (tasks #3218 and #3241; D268, D269). A design note: it writes no code and changes no D-item. Nothing
+here is enabled until the parts of section 8 are merged and the live check of part 4 has passed. Amends [ADR-024](ADR-024-permission-relay.md) and
+takes the place of Part 1 of [ADR-040](ADR-040-console-permissions-and-live-view.md) (PROPOSED) for OpenCode; ADR-040's live view (Part 2) is
+not touched. Second version: after A's read (#3229, 2 P1, 4 P2, 5 P3) and D269; section 11 gives each finding the line that answers it.
 
 **D268 (planner, 2027-01-02):** "Allow once" in the console comes forward into v0.1.0. The person signed in at the console may allow ONE request
 once, or refuse it; never "always"; never through Chat (ADR-024 stays: Chat may only refuse). The page shows what is asked (the kind, the path or
 the command, redacted, bounded) before the button. OpenCode first; a Claude Code run that waits follows where it has such a question.
+
+**D269 (planner, 2027-01-02), after A's read:**
+1. Attribution: `permission.incarnation: observed` is a precondition. Without it the page shows the question and Refuse by the way of #3228, and
+   says what is missing. No second rule of trust.
+2. **Off by default.** It goes on by the person's own yes after the live check (part 4) and after probe 2 (the agent cannot read the OpenCode
+   server's password). Where probe 2 fails, the page says plainly that the container is the wall, not this button.
+3. No Allow where any part of what is asked was cut or redacted, a diff included.
+4. The steps of ADR-024 4.2 stay, all of them: read-only mode, the guard held by this run, the identity of the directory, the writer latch. One
+   atomic claim.
+5. Allow for a command, a write or a folder outside needs a sign-in of this session not older than 60 minutes; a forward-auth identity alone
+   may only refuse.
 
 **What this amendment changes, and what it does not.**
 
@@ -14,18 +26,19 @@ the command, redacted, bounded) before the button. OpenCode first; a Claude Code
 - **Chat does not change:** `reply_permission` stays `reject_only`, and `allow_once` is still refused with `allow_once_disabled` and zero native
   calls (ADR-024 4.2 step 2). ADR-024 A2's Chat `allow_once` slices (A2.4 S2 to S4) stay unbuilt; D268 keeps Chat at "refuse".
 - It supersedes D52 Q4 ("no console approve buttons") for this one path only, as D76, D263 point 1 and D268 ask.
-- It reuses what exists: ADR-024's binding, record and attempt-before-write order (4.2, 4.3); ADR-024 A1's incarnation; ADR-031's gate and its
-  write-socket pattern (ADR-033 S5, nineteen templates so far); ADR-040's risk table (3.1); the console's sign-in (ADR-031 A4); and the AUDIT-01
-  line `event=permission_reply` (ADR-024 section 6).
+- It reuses what exists: ADR-024's binding, record and attempt-before-write order (4.2, 4.3), all of its steps; ADR-024 A1's incarnation (a
+  precondition, D269.1); ADR-031's gate and its write-socket pattern (ADR-033 S5); ADR-040's risk table (3.1); the console's sign-in (ADR-031
+  A4); the AUDIT-01 line `event=permission_reply` (ADR-024 section 6); and the stop that refuses a run's pending questions (ADR-024 A1.6, #3228).
+- It adds **no second rule of trust**: a request is answered from the console only when ADR-024's own attribution says `verified` (D269.1).
 
 ## 1. Facts (read for this note)
 
 **OpenCode, pinned 1.19.4** (`anomalyco/opencode` tag `v1.19.4` = `148842ef`, the pin of ADR-024 section 2 and the release notes). These lines
-were read from the source at that tag on 2027-01-02:
+were read from the source at that tag on 2027-01-02; part 4 runs them live before the switch may be turned on:
 
 | # | Fact | Source |
 |---|---|---|
-| O1 | `POST /permission/:requestID/reply` takes `{reply: once\|always\|reject, message?}`. `GET /permission` lists every pending request of the instance. The group is described "Experimental". | `packages/opencode/src/server/routes/instance/httpapi/groups/permission.ts` |
+| O1 | `POST /permission/:requestID/reply` takes `{reply: once\|always\|reject, message?}`. `GET /permission` lists every pending request of the instance. The group is described "Experimental". The route is guarded only by the server's own password: **whoever can read that password can answer a request without Cirak** (section 5). | `packages/opencode/src/server/routes/instance/httpapi/groups/permission.ts` |
 | O2 | The pending entry is looked up and **deleted first**, then resolved. A second reply gets `Permission.NotFoundError` (HTTP 404 `PermissionNotFoundError`). First wins, at most once. | `packages/opencode/src/permission/index.ts`, `reply` |
 | O3 | **`once` resolves only this request.** It adds no rule and answers no other request (`if (input.reply === "once") return`). | same |
 | O4 | `always` pushes the request's `always[]` patterns as allow rules and answers every other pending request of the session that now matches. | same |
@@ -35,125 +48,148 @@ were read from the source at that tag on 2027-01-02:
 | O8 | What each tool puts in `metadata`: bash: `{command}`, with `patterns` the scanned command prefixes. edit, write: `{filepath, diff}`, with `patterns` the path relative to the worktree. external_directory: `{filepath, parentDir}`, or `{command, directories, patterns}` from bash. webfetch: `{url, format, timeout}`. task: `{description, subagent_type}`. | `packages/opencode/src/tool/{shell,edit,write,external-directory,webfetch,task}.ts` |
 | O9 | A sub-agent (`task`) runs in a **child session**. Its requests carry the child's `sessionID`. | `tool/task.ts` |
 
-**Cirak, `main` `0a2f8b79`:**
+**Cirak, `main` `f6e65a5d`:**
 
-- `opencode.Client.ReplyPermission` sends only `reject`, and refuses any other value (`internal/adapters/opencode/client.go:438`).
+- `opencode.Client.ReplyPermission` sends only `reject`, and refuses any other value (`internal/adapters/opencode/client.go`).
 - `execution.Manager.ReplyPermission` holds the record keyed by `(execution_id, permission_id)`, does the fresh re-read through the
   `PermissionObserver`, and writes the attempt line before the native write (`internal/execution/permissionreply.go`).
-- The console has nineteen POST templates, each proxied ONLY to its own `0700` socket in `/run/cirak-console`
-  (`internal/console/write.go`, `pinned_routes_test.go`).
+- `permission.incarnation` defaults to `off` (`internal/config/schema.go`). Then the observer answers `unattributed/identity_unverified` for
+  every request (ADR-024 A1.1), `pending_permission` carries no id, and `reply_permission` is refused `not_verified`: what #3217 found live.
+- A stop refuses the pending requests of the run's own session before it aborts, audited (`policy_rule=stop_rejects_pending`, ADR-024 A1.6,
+  #3228). That way does not need attribution.
+- The console's writes are each proxied ONLY to their own `0700` socket in `/run/cirak-console` (`internal/console/write.go`). The exact set is
+  the list `pinnedWrites` of `internal/console/pinned_routes_test.go`: 41 entries today. The pin test is that list, not a number.
 - Every console POST passes the ADR-033 S5 checks: exact `Origin`, `X-Cirak-Console-Action: 1`, `Sec-Fetch-Site: same-origin` when sent,
   `Content-Type: application/json`, at most 4 KiB, strict decode, no query.
-- The OIDC login has a step-up (`prompt=login`, `max_age=0`, held once for 10 minutes, `Gate.StepUpOK`, LOGIN-L3). The password sign-in has
-  none. v0.1.0 has **one owner** (`internal/owner`; ADR-044 is not in v0.1.0).
-- OpenCode in a workspace container is ADR-038 A19, parts 2 and 3 (PR #3204). There the Bridge reaches the server through the wrapper's exec
-  relay, and no workspace container mounts `/run/cirak-console`.
+- The console signs in by password, by the gate's OIDC login, or by the forward-auth identity pair of a trusted proxy. The OIDC login has a
+  step-up (`prompt=login`, `max_age=0`, held once for 10 minutes, `Gate.StepUpOK`, LOGIN-L3). v0.1.0 has **one owner** (`internal/owner`;
+  ADR-044 is not in v0.1.0).
+- OpenCode in a workspace container is ADR-038 A19, parts 2 and 3 (#3204). There the Bridge reaches the server through the wrapper's exec relay,
+  and no workspace container mounts `/run/cirak-console`. A19's **probe 2** (can the agent's user read the OpenCode server's password, and does
+  the reply route refuse without it) needs an account key and has **not** been run (#3201 stage 10).
 
-## 2. What the page shows before the button (task point 1)
+## 2. What the page shows before the button
 
 **Where.** Home's "waits for you" card links to the agent's page (V6-2), which shows the request in its own panel: one request at a time, the
 oldest first, with "1 of 3" when there are more. Nothing is shown from a cached list: the page is built from the Bridge's **fresh native read**
-of that one session, through the same `PermissionObserver` that ADR-024 4.2 step 5 uses. The observer uses the session's own routing: the
-directory for a host server, the workspace's relay for A19.
+of that one session, through the same `PermissionObserver` that ADR-024 4.2 step 5 uses, with the session's own routing (the directory for a
+host server, the workspace's relay for A19).
+
+**When attribution is off** (`permission.incarnation` is not `observed`, D269.1): the panel shows the count and the kind of what waits, and
+says: "Cirak cannot tell which run asked this (permission.incarnation is off), so it offers no Allow here. Refuse stops the run and refuses its
+questions first." Its one button is **Stop and refuse**, which is the stop of ADR-024 A1.6 (#3228): it needs no attribution, and it refuses
+only the questions of the run's own session. No other rule decides whose question it is.
 
 **What, by kind** (closed; the observer maps the native string to one of its 11 kinds):
 
 | Kind | Shown | Allow offered |
 |---|---|---|
-| `bash` | the whole `metadata.command`, every line, in a fixed-width block | yes, within the bounds below |
-| `edit`, `write` | the path of `patterns[0]`, relative to the worktree, and `metadata.filepath` when it is not under the worktree; the diff of `metadata.diff` | yes, within the bounds below |
-| `external_directory` | the directories and globs, and the command when bash asked, with the word "outside the project" | yes, within the bounds below |
-| `webfetch` | the URL, with its host on its own line | yes |
-| `task` | the helper's type and its description | yes |
-| `read`, `glob`, `grep`, `websearch` | the patterns | yes |
+| `bash` | the whole `metadata.command`, every line, in a fixed-width block | yes, only if nothing of it is cut or redacted |
+| `edit`, `write` | the path of `patterns[0]`, relative to the worktree, and `metadata.filepath` when it is not under the worktree; the whole diff of `metadata.diff` | yes, only if nothing of the path or the diff is cut or redacted |
+| `external_directory` | the directories and globs, and the command when bash asked, with the word "outside the project" | yes, only if nothing is cut or redacted |
+| `webfetch` | the URL; its host on its own line, in Unicode and, when they differ, in punycode next to it | yes, only if nothing is cut or redacted |
+| `task` | the helper's type; its task under the label "written by the agent" | yes, only if nothing is cut or redacted |
+| `websearch` | the query text that leaves the machine | yes, when the native request carries the query (part 1 confirms the field); else **no** |
+| `read`, `glob`, `grep` | the patterns | yes, only if nothing is cut or redacted |
 | `doom_loop` | the patterns | **no**: refuse, or answer in OpenCode |
 | `unrecognized` | the native kind as inert text | **no** |
 
-**Around it:** the agent's name and face, the project, and "a helper of Turing asks" for a sub-agent (section 5). Also the time of the request,
-and one fixed sentence: "Allow once lets this one call run. Refuse stops it, and the other questions of this session that wait (OpenCode refuses
-them together)." That sentence is O5, said before the person presses. **No sentence of the agent** (its prose, its description of the call) is
-next to the request: the agent does not get to explain why it should be allowed.
+**Around it:** the agent's name and face, the project, the time of the request, and one fixed sentence: "Allow once lets this one call run.
+Refuse stops it, and the other questions of this session that wait (OpenCode refuses them together)." That sentence is O5, said before the
+person presses. **No sentence of the agent argues for the request**: its prose and its explanations are not on the panel. The one text of the
+agent that is shown is a `task`'s description, because it is what is asked (the helper's work), and it is labelled as the agent's words.
 
 **Redaction.** Every shown text passes the same steps as the transcript's text (`transcriptText`: cleaning, `Redact`, the e-mail rule).
 
-- A replaced part shows as `[redacted]`, and the panel adds "N parts look like a secret and are hidden".
-- Allow stays offered, because redaction hides only token-shaped values and the decision is bound to the unredacted request (section 3).
+- A replaced part shows as `[redacted]`, and the panel says "N parts look like a secret and are hidden".
+- **Then Allow is not offered** (D269.3). The person refuses, or answers in OpenCode's own screen, which shows the unredacted request. An agent
+  that hides a command in a secret-shaped blob gets no Allow for it.
 - Three kinds of character are made **visible** instead of dropped: control characters, bidirectional marks (U+202A to U+202E, U+2066 to
   U+2069, U+200E, U+200F) and zero-width characters (U+200B to U+200D, U+FEFF). Each shows as a boxed code point, so a command cannot look like
   a different one.
 - Leading and trailing spaces and tabs are marked.
 
-**Bounds.** The Bridge cuts nothing silently:
+**Bounds.** The Bridge cuts nothing silently, and **no Allow is offered for anything cut** (D269.3):
 
 | Text | Bound | When it is longer |
 |---|---|---|
-| command | 4 KiB | the page shows the first 4 KiB and says "The command is longer than Cirak shows (4 of N KiB): Cirak does not offer Allow for what it cannot show." **Allow is not offered.** Refuse and the link to OpenCode stay. |
-| path | 1 KiB | as the command: no Allow |
-| URL | 2 KiB | as the command: no Allow |
-| patterns and directories | 16 entries of 512 bytes | as the command: no Allow |
-| description | 240 runes | cut with "…": it is the agent's words, not what runs |
-| diff | 400 lines or 32 KiB | cut with "The change is longer than shown (400 of N lines)". **Allow stays offered**: what is allowed is the write of that path (OpenCode's own screen trims the diff too, `trimDiff`) |
+| command | 4 KiB | the first 4 KiB, and "The command is longer than Cirak shows (4 of N KiB): Cirak does not offer Allow for what it cannot show." Refuse and the link to OpenCode stay. |
+| path | 1 KiB | as the command |
+| URL | 2 KiB | as the command |
+| patterns and directories | 16 entries of 512 bytes | as the command |
+| a `task`'s description | 2 KiB | as the command |
+| diff | 400 lines or 32 KiB | the first 400 lines, and "The change is longer than shown (400 of N lines): Cirak does not offer Allow for a change it cannot show." What is allowed is the write of that **content**, so the part not shown counts. |
 
 The panel is a server-rendered HTML fragment (`html/template`), and the page script never reads the text.
 
-## 3. Who may press it, and the binding (task point 2)
+## 3. Who may press it, and the binding
 
-**Who.** The console's signed-in person, by any of the gate's ways: the password sign-in, the gate's OIDC login, or the forward-auth identity
-pair. In v0.1.0 that is the one owner (`internal/owner`): the "rights table" has one row. There is no per-project right, and no second person
-(ADR-044 is later).
+**Who** (D269.5). The console's signed-in person; in v0.1.0 that is the one owner (`internal/owner`). There is no per-project right and no
+second person (ADR-044 is later).
 
-**Fresh sign-in:** not asked per press in v0.1.0 (question 1, section 9). The session cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and
-every POST passes the ADR-033 S5 checks.
+| Way the session was signed in | Refuse | Allow for `read`, `glob`, `grep`, `websearch`, `webfetch`, `task` | Allow for `bash`, `edit`, `write`, `external_directory` |
+|---|---|---|---|
+| password, or the gate's OIDC login | yes | yes | only when that sign-in is **not older than 60 minutes**; else the panel says "Sign in again to allow a command, a change or a folder outside" and links to the sign-in |
+| forward-auth identity pair alone | yes | **no** | **no** |
 
-**Binding.** When it builds the panel, the Bridge computes `digest`, the SHA-256 over a canonical JSON of the **native, unredacted** request:
-`id`, `sessionID`, `permission`, `patterns`, `metadata`, `always` and `tool`. It also computes `handle`:
+The age is the time of the interactive sign-in of this session, as the gate records it; part 3 pins that the gate carries it, and adds it where it
+does not. The session cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and every POST passes the ADR-033 S5 checks. The OIDC step-up
+(LOGIN-L3) stays the later, stricter option.
 
-    handle = HMAC-SHA256(process key, bridge id | OpenCode incarnation (ADR-024 A1) | agent | session | execution or run | request id | digest | minted-at)
+**Binding.** When it builds the panel, the Bridge computes `digest`, the SHA-256 over the **native, unredacted** request: `id`, `sessionID`,
+`permission`, `patterns`, `metadata`, `always` and `tool`. The bytes hashed are the request's JSON in the canonical form of RFC 8785 (JCS:
+sorted keys, the shortest number form, no escaping beyond what JSON needs, strings as received with no Unicode normalisation), so the same
+request always gives the same digest. The POST carries `{"digest":"<64 hex>"}` and the request id in the path. There is no handle, no process
+key and no consumed set: the single use is the ADR-024 4.3 record, and OpenCode's own first-wins (O2) is the second line.
 
-- The process key is 32 random bytes made at start and never written anywhere.
-- The handle is good for 10 minutes. It lives only in the page (`Cache-Control: no-store`) and is never in a URL, the poll model, a log, the
-  journal or the audit.
-- The POST carries `{"digest":"<64 hex>","handle":"<43 base64url>"}` and the request id in the path.
+**At the press**, the Bridge makes ADR-024 4.2's checks, **all of them, in this order** (D269.4). Each one fails closed, and none before step 9
+makes a native write:
 
-**At the press**, the Bridge makes these checks in this order. Each one fails closed, and none of them makes a native write:
+1. `BRIDGE_READ_ONLY=1` refuses it, reject included (4.2 step 1). `Decide` is in the Bridge's set of mutations, so it is refused there and
+   audited as every mutation is.
+2. Inputs: the id matches `^per[A-Za-z0-9_-]{1,125}$`, the digest is 64 hex, the decision is `once` or `reject`, no other field (4.2 step 2).
+3. The agent's run exists in this writer, its session is authorized, its state is `waiting_for_permission`, and the session's guard is held **by
+   this execution** (4.2 step 3). A run that ended or was stopped (ADR-024 A1.6) fails here: `ended`.
+4. **One atomic claim:** the ADR-024 4.3 record of `(execution, permission)` goes to `in_flight` under the record's lock, here rather than at
+   step 8. If it is already `in_flight`, `unknown` or `replied`: `already_answered`. Every later check that fails before step 9 sets it to
+   `refused` (nothing was sent; 4.3 evaluates a `refused` record again on the next press). Two presses, in one tab or two, cannot both pass here.
+5. **Fresh native re-read** (4.2 step 5): the request with this id exists, its `sessionID` is the run's session, and its attribution is
+   `verified` (which needs `permission.incarnation: observed`). The re-read digest equals the posted one. Else `ended` (no request with the id),
+   `not_verified`, or `stale` (anything differs).
+6. The kind, the redaction and the bounds allow it (section 2, computed again from the re-read), the sign-in allows it (the table above), and the
+   caps of section 5 hold: else `not_offered`, `sign_in_again` or `rate`.
+7. **Directory identity recheck** (ADR-014, 4.2 step 7), immediately before the write.
+8. The attempt line is written and its writer reports success (4.2 step 8). `Decide` shares the **writer latch** of 4.2: a journal that hangs
+   latches it, and after a failed result write every later call, Chat's and the console's, is refused. Else `audit_unavailable`.
+9. **One native call** `POST /permission/:id/reply {"reply":"once"}` (or `reject`, with no message), under the run's token and the 5 s bound.
+10. The result line is written (4.2 step 9), the record becomes `replied`, and the answer goes back.
 
-1. The handle verifies, and is not older than 10 minutes: else `stale`.
-2. A **fresh native re-read** finds the request with this id, of this session. Its attribution is `verified` for the agent's run, or it belongs
-   to a verified child (section 5). The re-read digest equals the posted one. Else `ended` (no request with the id) or `stale` (anything differs).
-3. The request id is not in the consumed set, and the ADR-024 4.3 record of `(execution, permission)` is not `in_flight` or `replied`: else
-   `already_answered`.
-4. The kind allows it (section 2 table), the bounds held when the panel was built, and the rate caps of section 5 hold: else `not_offered` or
-   `rate`.
-5. The audit attempt line is written, and its writer reports success (ADR-024 4.2 step 8): else `audit_unavailable`.
-6. The id is put in the consumed set. **Then one native call** `POST /permission/:id/reply {"reply":"once"}` (or `reject`, with no message),
-   under the run's token and the 5 s bound.
-7. The result line is written, and the answer goes back.
+**Why another question cannot be allowed by it.** The path names the request id, and the digest covers everything OpenCode would act on. A new
+request has a new ascending id. An OpenCode restart changes the incarnation, and O6 has already rejected what was pending.
 
-**Why another question cannot be allowed by it.** The path names the request id; the digest covers everything OpenCode would act on; and the
-handle binds the digest to that session, run, incarnation and id. A new request has a new ascending id. An OpenCode restart changes the
-incarnation, and O6 has already rejected what was pending.
-
-**A double press.** The script disables both buttons at the first press (cosmetic). The server check is the consumed set plus the ADR-024
-record: the second press answers `already_answered` and makes no native call, and the page says "This question is already answered."
+**A double press.** The script disables both buttons at the first press (cosmetic). The server check is the claim of step 4: the second press
+answers `already_answered`, makes no native call, and the page says "This question is already answered."
 
 **A question that ended meanwhile.** If the fresh read finds no request, the press answers `ended` and the page says "The question ended: it was
-answered elsewhere, or the run stopped." If OpenCode's own reply returns 404 (O2: answered between the re-read and the write), the result line
-records `ended` and the page says the same. Nothing is retried.
+answered elsewhere, or the run stopped." If OpenCode's reply returns 404 (O2: answered between the re-read and the write), the result line records
+`ended` and the page says the same.
 
-## 4. From the console to the Bridge, the audit, the switch (task point 3)
+**An unknown outcome** (a timeout or a 5xx on the reply). The record becomes `unknown`, as 4.3 keeps it: the id is never claimed again, and the page says "Cirak does not know whether OpenCode took the answer: look in OpenCode." It never says "try again". Nothing is retried.
+
+## 4. From the console to the Bridge, the audit, the switch
 
 **The way.** This follows the settings socket's model: a dedicated socket per surface, with its method set pinned.
 
 - A new key `console.permissions_socket`: a `0700` socket of the Bridge's user in `/run/cirak-console`, next to the others.
-- The Bridge serves **one** method there: `Decide(ctx, agent, requestID, digest, handle, decision)`, with `decision` in {`once`, `reject`}.
+- The Bridge serves **one** method there: `Decide(ctx, agent, requestID, digest, decision)`, with `decision` in {`once`, `reject`}.
   `always` is not a value of the type.
 - The gate gets **two** templates, `POST /permissions/{id}/once` and `POST /permissions/{id}/no`, proxied ONLY to that socket:
   - the id matches `^per[A-Za-z0-9_-]{1,125}$`;
   - the decision is in the path, as the clean-up requests put theirs;
-  - the body is exactly the two fields;
+  - the body is exactly the one field;
   - every ADR-033 S5 check applies;
   - the answer is rebuilt from closed words.
-- The exact-set pin goes from nineteen templates to twenty-one.
+- The two templates are added to the list `pinnedWrites`; the pin test is the list.
 
 **The OpenCode client.** `ReplyPermission` keeps refusing anything but `reject`. A second method `ReplyOnce(ctx, session, route, requestID)`
 sends exactly `{"reply":"once"}`, and only the permissions service calls it: a test pins that no MCP handler reaches it. Neither method can send
@@ -166,33 +202,40 @@ sends exactly `{"reply":"once"}`, and only the permissions service calls it: a t
   person), `via` (`password`, `oidc` or `proxy`), `agent`, `session_id`, `permission_id`, `kind`, `digest` (the first 12 hex), `decision`,
   `outcome` and a closed `reason`.
 - `human_verified=true` means exactly this: "the console's signed-in owner pressed it after the panel was shown". It means no more.
-- **Never** in any line: the command, path, URL, diff, patterns, handle or any secret.
+- **Never** in any line: the command, path, URL, diff, patterns or any secret.
 - The gate writes its own `console_access` line with the template. The audit page (`/api/audit`) lists the decisions.
 
-**The switch.**
+**The switch** (D269.2).
 
-- A key `permissions.console_allow_once` (Bool, Guarded). It is **on by default** where the structural check passes, and off where it cannot
-  pass (question 2).
-- **The structural check:** the OpenCode server of the session runs in a workspace container (A19), or as another uid than the Bridge.
-  `config check` refuses the key on a host where OpenCode's server is the Bridge's own uid, and it fails closed when the owner cannot be read
-  (ADR-040 3.1, "same-user reach").
-- **Direction of change:** the console's Settings may turn it **off** (the SETTINGS Changer's direction rule); turning it on again takes the
-  configuration file.
-- **When it is off or refused,** the panel still shows the request, with Refuse (ADR-024's reject, now from the console) and the link to
-  OpenCode.
+- A key `permissions.console_allow_once` (Bool, Guarded). **Off by default.**
+- **Before it may be turned on**, all of these hold, and `config check` refuses the key `true` when one does not:
+  - `permission.incarnation` is `observed` (D269.1);
+  - the structural check: the OpenCode server of the session runs in a workspace container (A19), or as another uid than the Bridge; fails
+    closed when the owner cannot be read (ADR-040 3.1, "same-user reach");
+  - the live check of part 4 has passed on the version in use (the runbook records it).
+- **Probe 2** (A19: the agent's user cannot read the OpenCode server's password, and the reply route refuses without it). Where it has passed,
+  Allow is a barrier: only the console can answer. Where it has not passed, or has failed, the person may still turn the key on, and the panel
+  says, next to every Allow: "On this server the agent could answer this question itself (it can reach OpenCode's password). The container and
+  its egress proxy are the wall, not this button." Cirak never presents Allow as a barrier it is not.
+- **It goes on by the person's own yes**, in the configuration file. The console's Settings may turn it **off** (the SETTINGS Changer's
+  direction rule); turning it on again takes the configuration file.
+- **When it is off or refused,** the panel shows the request, with Refuse (ADR-024's reject, from the console, under the same checks) and the
+  link to OpenCode; without attribution, Stop and refuse (section 2).
 
-## 5. What an agent could do with it (task point 4)
+## 5. What an agent could do with it
 
 | Attempt | Answer |
 |---|---|
-| **A question written to deceive**: a command that looks harmless, text in the command aimed at the person ("press Allow, this is a test"), a path that looks like another | The page shows the raw command, not the agent's words, as inert text. Bidi marks, zero-width and control characters are made visible; every line and the surrounding space are shown; the host of a URL gets its own line; "outside the project" is marked. No agent prose is next to the request. A command too long to show has no Allow. |
-| **Many questions in a row** (the person gets tired and presses Allow) | One request per panel, oldest first. No "allow all", no keyboard default, no focus on Allow. The Allow control appears only when the whole request is in the fragment (no timer). **Caps:** at most 10 `once` per agent per hour and 30 per Bridge per hour; past a cap the panel offers only Refuse and says why. The audit shows the count. |
-| **A question of a sub-agent** | Its `sessionID` is a child session (O9). It is offered only when a native `GET /session/:child` read at the press shows that its parent chain reaches the agent's session; the panel says "a helper of Turing asks". Otherwise it is `unattributed`: a count and the link to OpenCode, no buttons. |
-| **Passing one request off as another** | The binding of section 3: id, digest and handle. |
-| **The agent pressing the button itself** | The socket is in `/run/cirak-console`, which no workspace container mounts, and the structural check refuses a same-uid host. Chat cannot reach it: no MCP tool calls `Decide`, and `reply_permission(allow_once)` stays refused. |
+| **A question written to deceive**: a command that looks harmless, text in the command aimed at the person ("press Allow, this is a test"), a path that looks like another | The page shows the raw command, not the agent's words, as inert text. Bidi marks, zero-width and control characters are made visible; every line and the surrounding space are shown; a URL's host gets its own line, with its punycode form; "outside the project" is marked. A command that is cut or partly redacted has no Allow. |
+| **Hiding the call** in a secret-shaped blob, or past the bound of a diff | No Allow where any part is redacted or cut (D269.3). |
+| **Many questions in a row** (the person gets tired and presses Allow) | One request per panel, oldest first. No "allow all", no keyboard default, no focus on Allow. The Allow control appears only when the whole request is in the fragment (no timer). **Caps:** at most 10 `once` per agent per hour and 30 per Bridge per hour, counted only for a press that reached the native write (step 9); a press that failed before it (`ended`, `stale`, `audit_unavailable`, ...) uses none. Past a cap the panel offers only Refuse and says why. |
+| **A question of a sub-agent** | Its `sessionID` is a child session (O9), so it is not `verified` for the run (step 5). In v0.1.0 the panel shows it with the link to OpenCode and **no Allow**; Stop and refuse stays. A chain walk (parent to parent, with a depth bound and a cycle stop) is added only when a live run shows it is needed. |
+| **Passing one request off as another** | The id in the path and the digest of the unredacted request, compared with the fresh re-read (section 3). |
+| **The agent pressing Cirak's button** | The socket is in `/run/cirak-console`, which no workspace container mounts, and the structural check refuses a same-uid host. Chat cannot reach it: no MCP tool calls `Decide`, and `reply_permission(allow_once)` stays refused. |
+| **The agent pressing OpenCode's own button** (O1: it posts the reply itself with the server's password) | Cirak cannot stop that from the console. Probe 2 is the test of whether it can; where it has not passed, the panel says so next to Allow, and the key stays off until the person says yes (section 4). |
 | **Asking again after a refusal** | Each request is its own question with its own id. Refusal cascades in the session (O5). The caps count `once` only, so refusing is never limited. |
 
-## 6. Chat stays at reject (task point 5)
+## 6. Chat stays at reject
 
 `reply_permission` is unchanged: `reject_only`, with `allow_once` refused at step 2 with zero native calls. ADR-024 A2's Chat `allow_once`
 policy (classes, `human_code`) stays unbuilt. The console path shares no code path that Chat can call. A test pins both: the MCP tool list has
@@ -208,59 +251,99 @@ pinned version. To follow OpenCode, Claude Code needs:
 - a Bridge-local tool that holds the call until the console decides. It would use the same panel, binding, audit and caps, with `decided_by=console_person`;
 - a bound on how long a run may wait (the run's own limits).
 
-Until then a Claude run's denial shows as today, and the person answers in Claude's own screen (ADR-037 attach). This is part 5: not in v0.1.0
+Until then a Claude run's denial shows as today, and the person answers in Claude's own screen (ADR-037 attach). This is part 6: not in v0.1.0
 unless the probe passes.
 
 ## 8. Parts (each at most one PR; tests and mutants named)
 
-**Part 1 (read).** `PermissionsSource`: the fresh read of one session, the canonical digest, the redaction and bounds of section 2, and the
-panel on the agent's page and Home's card, with **no buttons yet**.
+The order puts the live check **before** the switch may be turned on: the key exists from part 2, off, and `config check` refuses it on until
+part 4 has passed.
 
-- Tests: a token in a command is `[redacted]`; a 5 KiB command offers no Allow; a bidi mark is boxed; the digest changes when `metadata`
-  changes; a child request is labelled or count-only; `unrecognized` and `doom_loop` offer no Allow.
-- Mutants: redaction removed; a bound removed; the digest over the redacted text; a cut command still offering Allow; a bidi mark not made
-  visible; agent prose shown next to the request.
+**Part 1 (read).** `PermissionsSource`: the fresh read of one session, the canonical digest (JCS), the redaction and bounds of section 2, the
+panel on the agent's page and Home's card with **no Allow yet**, and the attribution-off panel with Stop and refuse.
 
-**Part 2 (security).** The permissions socket and `Decide`; the handle (HMAC, 10 minutes); the consumed set; the checks of section 3 in order;
-the caps; the attempt-before-write audit; `ReplyOnce`; the key, the structural check and `config check`.
+- Tests: a token in a command is `[redacted]` and offers no Allow; a 5 KiB command offers no Allow; a diff of 401 lines offers no Allow; a bidi
+  mark is boxed; an IDN host shows its punycode; the digest changes when `metadata` changes and is the same for the same request read twice
+  with its keys in another order; a child request has no Allow; `unrecognized` and `doom_loop` offer no Allow; with `incarnation` off the panel
+  offers only Stop and refuse.
+- Mutants: redaction removed; a bound removed; the digest over the redacted text; a cut command, a cut diff or a redacted part still offering
+  Allow; a bidi mark not made visible; agent prose shown next to the request; the canonical form dropped (keys in received order).
 
-- Tests: the order of the checks, counted; an ended request; a 404 on reply; a double press.
-- Mutants: `always` reachable; a replayed handle accepted; a stale digest accepted; an expired handle accepted; an answered request replied
-  again; an audit failure that still sends; a cap not counted; a same-uid host enabled; an MCP handler reaching `ReplyOnce`; a `message` sent
-  with `reject`.
+**Part 2 (security).** The permissions socket and `Decide`; the checks of section 3 in order, with the atomic claim of the 4.3 record; the
+sign-in rule; the caps; the attempt-before-write audit and the shared writer latch; `ReplyOnce`; the key (off), its preconditions and
+`config check`.
 
-**Part 3 (security).** The two gate templates with the ADR-033 S5 checks; the exact-set pin (twenty-one); the page script (the D34 scan allows
-`'POST'` for this one file by name, within 16 KiB); the two-step panel and its messages (`ended`, `already_answered`, `stale`, `rate`).
+- Tests: the order of the checks, counted; refused under `BRIDGE_READ_ONLY` with no native read; a run whose guard is not held refused; two
+  presses at once give one native call and one attempt line; an ended request; a 404 on reply; an unknown outcome keeps the id claimed; a press
+  that fails before the native write uses no cap; a forward-auth session gets only Refuse; a password sign-in of 61 minutes gets no Allow for
+  `bash`; `config check` refuses the key without `incarnation: observed`, on a same-uid host, and before part 4 is recorded.
+- Mutants: `always` reachable; a stale digest accepted; an answered request replied again; the claim not atomic; the claim not released on a
+  failed check; the read-only refusal removed; the guard check removed; the directory recheck removed; an audit failure that still sends; the
+  latch not shared; a cap counted for a refused press; the sign-in age not checked; forward-auth allowed; a same-uid host enabled; an MCP handler
+  reaching `ReplyOnce`; a `message` sent with `reject`.
+
+**Part 3 (security).** The two gate templates with the ADR-033 S5 checks; the two entries of `pinnedWrites`; the gate's record of the sign-in
+time of a session (pinned by a test, added where missing); the page script (the D34 scan allows `'POST'` for this one file by name, within
+16 KiB); the two-step panel and its messages (`ended`, `already_answered`, `stale`, `rate`, `sign_in_again`, the unknown outcome, the probe-2
+sentence).
 
 - Mutants: a missing `Origin`, custom header or `Sec-Fetch-Site` accepted; a query accepted; an unknown body field accepted; a refusal that
-  makes an upstream call; a third template; Allow rendered before the whole request; Allow focused by default.
+  makes an upstream call; a third template; Allow rendered before the whole request; Allow focused by default; the probe-2 sentence missing
+  where probe 2 has not passed.
 
-**Part 4 (acceptance).** A maintainer-run live check on a throw-away OpenCode agent in a workspace:
+**Part 4 (acceptance, before the switch).** A maintainer-run live check on a throw-away OpenCode agent in a workspace, with the key turned on
+for the check only:
 
-- one `once`, then the native list shows it gone and no rule added;
-- one refuse, with its cascade;
-- a double press;
-- a press after the request ended.
+- one `once`, then the native list shows it gone and no rule added (O3);
+- one refuse, with its cascade (O5);
+- a double press (O2);
+- a press after the request ended;
+- **probe 2**: from the agent's shell, read the OpenCode server's password, and post a reply to the route without it. The result (passed or
+  failed) is written in the runbook; the panel's sentence follows it.
 
-Docs only: the runbook lines and ADR-031's invariant text.
+Docs: the runbook lines (how the check is run and recorded) and ADR-031's invariant text. Only after this part may the person turn the key on.
 
-**Part 5 (later).** Claude Code, after the probe of section 7.
+**Part 5 (the person's yes).** Nothing to build: the runbook says how the key is turned on, what the page says where probe 2 failed, and how
+Settings turns it off.
 
-## 9. Questions for the maintainer (at most two, each with my answer)
+**Part 6 (later).** Claude Code, after the probe of section 7.
 
-1. **A fresh sign-in for each Allow?** My answer: **no, not in v0.1.0.** The password sign-in has no step-up, and a second password on a phone
-   for every call would push the person back to the host. The guard is the two-step panel, the single-use binding to exactly what was shown, the
-   caps, and that the call runs in the workspace's container behind its egress proxy (A19). Later, a setting could ask for the gate's OIDC
-   step-up (LOGIN-L3, it exists) for `bash` and `external_directory` only.
-2. **On by default?** My answer: **yes, where the structural check passes** (OpenCode in a workspace container, or as another uid). The
-   console's Settings may turn it off, and only the configuration turns it on again. On a same-uid host it cannot be on, and the panel offers
-   Refuse and the link to OpenCode. Off by default would leave the maintainer where D268 found him.
+## 9. Questions for the maintainer
+
+Both questions of the first version are answered by D269:
+
+1. **A fresh sign-in for each Allow?** No; but Allow for a command, a write or a folder outside needs a sign-in of this session not older than
+   60 minutes, and a forward-auth identity alone may only refuse (D269.5; section 3).
+2. **On by default?** No: off, and on by the person's own yes after part 4 and probe 2 (D269.2; section 4).
+
+No new question.
 
 ## 10. Limitations of this note
 
-- The OpenCode facts are from the source of 1.19.4, read statically. The reply route is "Experimental" upstream: part 4's live check confirms O2
-  to O5 on the version in use.
-- The bounds (4 KiB, 400 lines, the caps) are proposals; part 1 fixes them with a test each.
+- The OpenCode facts are from the source of 1.19.4, read statically. The reply route is "Experimental" upstream: part 4 confirms O2 to O5 on
+  the version in use, before the key may be turned on.
+- The bounds (4 KiB, 400 lines, 60 minutes, the caps) are proposals; parts 1 and 2 fix them with a test each.
+- That the gate records the time of a session's interactive sign-in was not confirmed in the code for this note; part 3 pins it, and adds it
+  where it is missing.
+- Whether the `websearch` request carries its query text was not read; part 1 confirms the field, and offers no Allow without it.
 - `human_verified=true` is a statement about the console's sign-in, not about who sits at the screen.
 - A workspace's container limits what one allowed call can reach (A19's egress proxy, the workspace's own volume). On a host deployment that
   passes only by uid, one allowed `bash` call runs as OpenCode's user on the host: the page names which of the two it is.
+
+## 11. A's read (#3229) and D269: the line that answers each
+
+| Finding | Answer |
+|---|---|
+| **P1-1**: the panel needs `verified` attribution, and by default nothing is verified | D269.1. Section 4, the switch: "`permission.incarnation` is `observed`", refused by `config check` otherwise. Section 2, "When attribution is off": the panel shows the question and offers Stop and refuse (#3228), and says what is missing. No second rule of trust (the preamble). |
+| **P1-2**: OpenCode's own reply route is the agent's button | D269.2. O1 says it; section 5, "The agent pressing OpenCode's own button"; section 4, probe 2 and the sentence "The container and its egress proxy are the wall, not this button"; part 4 runs probe 2. |
+| **P2-1**: Allow offered where the person did not see all of the call | D269.3. Section 2: "Then Allow is not offered" for a redacted part; the bounds table: "no Allow is offered for anything cut", the diff included. |
+| **P2-2**: the order of checks drops three steps of ADR-024 4.2 | D269.4. Section 3, "At the press": step 1 (read-only mode, `Decide` in the set of mutations), step 3 (the guard held by this execution), step 7 (directory identity recheck), step 8 (the shared writer latch). |
+| **P2-3**: the strongest action behind the weakest sign-in | D269.5. Section 3, the table of "Who": 60 minutes for `bash`, `edit`, `write`, `external_directory`; forward-auth alone refuses only. |
+| **P2-4**: default on, with the route unverified | D269.2. Section 4: "Off by default"; `config check` refuses it before part 4 is recorded. Section 8: part 4 comes before the switch. |
+| **P3-1**: the consumed set is not atomic; what an unknown outcome says | Section 3, step 4: "One atomic claim" on the 4.3 record, released on a failed check. "An unknown outcome": the id stays claimed, "look in OpenCode", never "try again". |
+| **P3-2**: where the caps count | Section 5, "Many questions in a row": "counted only for a press that reached the native write". |
+| **P3-3**: the digest's canonical JSON, the `\|` join, the handle as a bearer | Section 3, "Binding": RFC 8785 (JCS). The handle is gone (A's simpler form), so the join and the bearer are gone with it; the POST rides on the signed-in session and the ADR-033 S5 checks. |
+| **P3-4**: the sub-agent chain walk | Section 5, "A question of a sub-agent": no Allow in v0.1.0, the link to OpenCode; a walk with a depth bound and a cycle stop only when a live run needs it. |
+| **P3-5**: the agent's text for `task`; `websearch`'s query; punycode | Section 2: a `task`'s description is labelled "written by the agent" and bounded; `websearch` shows the query or offers no Allow; the host in punycode next to the Unicode form. |
+| **P3-6**: the stale count of templates | Section 1: 41 entries of `pinnedWrites` on `f6e65a5d`; section 4: "the pin test is the list". |
+| **The simpler form** | Taken: no handle, no process key, no consumed set (section 3); the single use is the 4.3 record and O2. `once` only for the agent's own session in v0.1.0 (section 5). |
