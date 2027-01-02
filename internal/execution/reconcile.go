@@ -532,12 +532,17 @@ func readTurnHistory(ctx context.Context, r Runner, session, userMessageID strin
 	for n := 0; ; n++ {
 		page, next, err := pager.HistoryPage(ctx, session, limit, before)
 		// OC-UNKNOWN (#3214): a page of messages with big outputs can outgrow the response cap: the same page is read again in half the size (a long turn must not fall out of the window), down to one message.
+		shrunk := false
 		for errors.Is(err, opencode.ErrResponseTooLarge) && limit > 1 {
 			limit /= 2
+			shrunk = true
 			page, next, err = pager.HistoryPage(ctx, session, limit, before)
 		}
 		if err != nil {
 			return nil, err
+		}
+		if shrunk { // OC-BIG (#3235): the next page may be read at the larger size again (one big message does not make the whole walk small)
+			limit = probeHistoryPage
 		}
 		pages = append(pages, page)
 		if next == "" || holdsUserMessage(page, session, userMessageID) {
@@ -570,10 +575,20 @@ func readAdmissionHistory(ctx context.Context, r Runner, session string) ([]open
 	}
 	var out []opencode.Message
 	before := ""
+	limit := probeHistoryPage
 	for n := 0; n < admissionHistoryPages; n++ {
-		page, next, err := pager.HistoryPage(ctx, session, probeHistoryPage, before)
+		page, next, err := pager.HistoryPage(ctx, session, limit, before)
+		shrunk := false
+		for errors.Is(err, opencode.ErrResponseTooLarge) && limit > 1 { // OC-BIG (#3235): as the turn read: half the size, down to one message
+			limit /= 2
+			shrunk = true
+			page, next, err = pager.HistoryPage(ctx, session, limit, before)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if shrunk {
+			limit = probeHistoryPage
 		}
 		out = append(append([]opencode.Message(nil), page...), out...)
 		if next == "" || next == before {

@@ -634,3 +634,32 @@ func TestTheTurnListOfALongSessionIsReadInPagesNotInOneResponse(t *testing.T) {
 		t.Error("a read that is too large at every size answered")
 	}
 }
+
+// OC-BIG (#3235): one user message whose info.summary.diffs is over 20 MiB does not close the session: the tool read, the turn list and the timeline's source all read it; a real over-limit message
+// is said as "too large to be read", never as "upstream unavailable".
+func TestAHugeSummaryDoesNotCloseTheSessionAndTheOverLimitWordsAreThePlainOnes(t *testing.T) {
+	s, n := newDashServer(t, []string{"ses_a"}, nil)
+	patch := strings.Repeat("p", 1<<20)
+	var diffs []string
+	for i := 0; i < 20; i++ {
+		diffs = append(diffs, fmt.Sprintf(`{"file":"f%d.go","patch":%q,"additions":2,"deletions":1}`, i, patch))
+	}
+	big := userMsg("msg_big", `{"diffs":[`+strings.Join(diffs, ",")+`]}`)
+	n.history = func(string) string { return messages(userMsg("msg_u1", ""), big, userMsg("msg_u3", `{"diffs":[]}`)) }
+	src := s.DashboardSource(nil)
+	turns, err := src.SessionTurns(context.Background(), "opencode", "ses_a")
+	if err != nil || len(turns) != 3 || turns[1].State != dashboard.TurnChanges {
+		t.Fatalf("turns: %+v %v", turns, err)
+	}
+	out, err := s.call(context.Background(), "read_session_history", args{SessionID: "opencode:ses_a"})
+	if err != nil || out == nil {
+		t.Fatalf("read_session_history: %v", err)
+	}
+	// a real over-limit message: the words
+	huge := `{"info":{"id":"msg_h","role":"assistant","sessionID":"ses_a","time":{"created":1,"completed":2}},"parts":[{"type":"text","text":"` + strings.Repeat("y", 9<<20) + `"}]}`
+	n.history = func(string) string { return messages(huge) }
+	_, err = s.call(context.Background(), "read_session_history", args{SessionID: "opencode:ses_a"})
+	if err == nil || !strings.Contains(envelope(err).Message, "too large to be read") || strings.Contains(envelope(err).Message, "upstream unavailable") || envelope(err).Code != "UPSTREAM_FAILURE" {
+		t.Fatalf("the over-limit message: %v / %+v", err, envelope(err))
+	}
+}
