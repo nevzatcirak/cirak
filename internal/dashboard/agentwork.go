@@ -52,6 +52,7 @@ type agentWork struct {
 	// runs worked (0 when not known: a run without an end, or a history read in part); the session's spend so far (RUN-COST, 0 when none was reported).
 	FirstAt  time.Time
 	Runs     []agentRun
+	Earlier  []agentRun // V6-2b: the runs before the newest, which the page shows as "Earlier jobs" (the newest is the step list and what it said last)
 	WorkedMS int64
 	CostUSD  float64
 	Story    *agentStory // V6-2: the steps of the drawing, from the same model
@@ -296,6 +297,9 @@ func (d *dash) agentWorkFrom(l i18n.Lang, m TranscriptModel, dir string) *agentW
 		if len(w.Runs) < agentMaxRuns {
 			w.Runs = append(w.Runs, row)
 		}
+	}
+	if len(w.Runs) > 1 {
+		w.Earlier = w.Runs[1:]
 	}
 	if !known {
 		w.WorkedMS = 0

@@ -521,10 +521,13 @@ func TestConfigFileSwappedBetweenInspectionAndOpenIsRefused(t *testing.T) {
 	}
 }
 
-// OC-CREATE (#3166): OpenCode is used everywhere but at a templated root (and below it).
-func TestOpenCodeIsUsedAtEveryPathButATemplatedRootAndBelowIt(t *testing.T) {
-	c := &Config{Roots: []Root{{Path: "/srv/host"}, {Path: "/srv/ws", Template: "claude-only"}}}
-	for path, want := range map[string]bool{"/srv/host": true, "/srv/host/x": true, "/srv/ws": false, "/srv/ws/x/y": false, "/srv/wsx": true, "/elsewhere": true} {
+// OC-CREATE (#3166), OC-CREATE-2 (#3219): OpenCode is used everywhere but at a templated root and at a root that holds no create mode (and below them); the most specific root decides a path that two roots hold.
+func TestOpenCodeIsUsedAtEveryPathButATemplatedRootAndARootWithoutCreateAndBelowThem(t *testing.T) {
+	create := []string{ModeCreate}
+	c := &Config{Roots: []Root{{Path: "/srv/host", Modes: create}, {Path: "/srv/ws", Template: "claude-only", Modes: create}, {Path: "/srv/projects", Modes: []string{ModeOnboard, ModePublish}},
+		{Path: "/srv/host/made", Modes: create}, {Path: "/srv/projects/sub", Modes: create}}}
+	for path, want := range map[string]bool{"/srv/host": true, "/srv/host/x": true, "/srv/ws": false, "/srv/ws/x/y": false, "/srv/wsx": true, "/elsewhere": true,
+		"/srv/projects": false, "/srv/projects/x": false, "/srv/projectsx": true, "/srv/projects/sub": true, "/srv/projects/sub/y": true, "/srv/host/made/z": true} {
 		if got := c.OpenCodeUsed(path); got != want {
 			t.Errorf("%s: %v, want %v", path, got, want)
 		}

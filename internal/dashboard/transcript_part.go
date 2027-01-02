@@ -20,6 +20,8 @@ import (
 const (
 	TranscriptPartInput  = "input"
 	TranscriptPartOutput = "output"
+	// TranscriptPartBoth (V6-2b) is the page of both parts of one call, each asked of the Source on its own and shown as its own route shows it.
+	TranscriptPartBoth = "both"
 )
 
 // TranscriptPart is one input or output of one tool call. Tool and Text are raw: the page cleans, redacts and caps them. Recorded is false when the
@@ -102,6 +104,9 @@ type trPartView struct {
 	Cut       bool
 	PartLabel string
 	Note      string
+	// Also is the second part of the page of "both" (the output after the input); nil on the route of one part.
+	Also  *trPartView
+	Known bool // the Source held the part (it named the tool or had its text)
 }
 
 // transcriptPartPage serves the per-item route. Every identifier was validated by the caller; the item and the part are validated here, before the
@@ -109,38 +114,42 @@ type trPartView struct {
 func (d *dash) transcriptPartPage(w http.ResponseWriter, r *http.Request, harness, id, item, part string) {
 	src, ok := d.src.(TranscriptPartSource)
 	execution, seq, valid := parseTranscriptItem(item)
-	if !ok || harness != harnessClaudeCode || !valid || (part != TranscriptPartInput && part != TranscriptPartOutput) {
+	if !ok || harness != harnessClaudeCode || !valid || (part != TranscriptPartInput && part != TranscriptPartOutput && part != TranscriptPartBoth) {
 		http.Error(w, notFoundText, http.StatusNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 	defer cancel()
-	p, err := src.TranscriptPart(ctx, harness, id, execution, seq, part)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		http.Error(w, notFoundText, http.StatusNotFound)
-		return
-	case err != nil:
-		w.Header().Set("Retry-After", "5")
-		http.Error(w, unavailableText, http.StatusServiceUnavailable)
-		return
+	parts := []string{part}
+	if part == TranscriptPartBoth {
+		parts = []string{TranscriptPartInput, TranscriptPartOutput}
 	}
-	tool, _ := capBytes(cleanTranscriptText(p.Tool), 4*trPartToolRunes)
-	tool, _ = d.red.Redact(tool)
-	tool = truncRunes(tool, trPartToolRunes)
-	if tool == "" {
-		tool = "tool"
+	var views []*trPartView
+	for _, one := range parts {
+		p, err := src.TranscriptPart(ctx, harness, id, execution, seq, one)
+		switch {
+		case errors.Is(err, ErrNotFound) && part == TranscriptPartBoth: // one part the store does not hold: the page says so, and is 404 only when neither is there
+			p = TranscriptPart{}
+		case errors.Is(err, ErrNotFound):
+			http.Error(w, notFoundText, http.StatusNotFound)
+			return
+		case err != nil:
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, unavailableText, http.StatusServiceUnavailable)
+			return
+		}
+		views = append(views, d.partView(harness, id, item, one, p))
 	}
-	label := "Output"
-	if part == TranscriptPartInput {
-		label = "Input"
+	if part == TranscriptPartBoth {
+		if !views[0].Known && !views[1].Known {
+			http.Error(w, notFoundText, http.StatusNotFound)
+			return
+		}
+		views[0].Also = views[1]
+		views[1].Also = nil
 	}
-	v := &trPartView{BackHref: transcriptHref(harness, id), ID: truncRunes(id, 128), Item: item, PartLabel: label,
-		Heading: label + " of a " + tool + " call", Recorded: p.Recorded,
-		Note: "Shown on request only, never inside the transcript page. Masking is best effort (known credential shapes and e-mail addresses); the 4 KiB cap is the limit."}
-	if p.Recorded {
-		v.Text, v.Cut = d.partText(p.Text)
-	}
+	v := views[0]
+	label := v.PartLabel
 	pg := page{Title: label + " " + truncRunes(item, 64) + " - Cirak", Active: "sessions", TranscriptPart: v}
 	d.render(ctx, w, http.StatusOK, pg)
 }
@@ -156,4 +165,25 @@ func dropCutRun(s string) string {
 		return ""
 	}
 	return s[:i+1]
+}
+
+// partView is the page's view of one part: the tool's name cleaned and redacted, the text cleaned, redacted and cut at 4 KiB.
+func (d *dash) partView(harness, id, item, part string, p TranscriptPart) *trPartView {
+	tool, _ := capBytes(cleanTranscriptText(p.Tool), 4*trPartToolRunes)
+	tool, _ = d.red.Redact(tool)
+	tool = truncRunes(tool, trPartToolRunes)
+	if tool == "" {
+		tool = "tool"
+	}
+	label := "Output"
+	if part == TranscriptPartInput {
+		label = "Input"
+	}
+	v := &trPartView{BackHref: transcriptHref(harness, id), ID: truncRunes(id, 128), Item: item, PartLabel: label, Known: p.Tool != "" || p.Recorded,
+		Heading: label + " of a " + tool + " call", Recorded: p.Recorded,
+		Note: "Shown on request only, never inside the transcript page. Masking is best effort (known credential shapes and e-mail addresses); the 4 KiB cap is the limit."}
+	if p.Recorded {
+		v.Text, v.Cut = d.partText(p.Text)
+	}
+	return v
 }
