@@ -24,6 +24,15 @@ func historyStoreDir(env func(string) string) string {
 	return filepath.Join(d, "history")
 }
 
+// sessionNamesFile is the record of the names of sessions (D270): a file beside the history, in the workspace state directory; "" when that is not set.
+func sessionNamesFile(env func(string) string) string {
+	d := env("CIRAK_WORKSPACE_STATE_DIR")
+	if d == "" || !filepath.IsAbs(d) {
+		return ""
+	}
+	return filepath.Join(d, "session-names.json")
+}
+
 // historyObserver turns the manager's events into entries: the state and the session's title, nothing of the conversation. It only queues (Recorder.Record never blocks).
 func historyObserver(rec *history.Recorder) func(execution.Event) {
 	return func(ev execution.Event) {

@@ -239,8 +239,14 @@ var liveSessionsWait = 2 * time.Second
 // liveSessionRows is the Bridge's list of sessions for the person, read once and bounded; nil when the source is the null one, fails or does not answer in time. The read runs in its own
 // goroutine so that a source that ignores its context cannot hold the page either.
 func (d *dash) liveSessionRows(ctx context.Context) []Session {
+	rows, _ := d.liveSessionRowsRead(ctx)
+	return rows
+}
+
+// liveSessionRowsRead is liveSessionRows that says whether the list was read: ok is false when it failed or did not answer in time (an empty list that was read is ok).
+func (d *dash) liveSessionRowsRead(ctx context.Context) ([]Session, bool) {
 	if _, none := d.src.(NullSource); none {
-		return nil
+		return nil, true
 	}
 	c, cancel := context.WithTimeout(ctx, liveSessionsWait)
 	defer cancel()
@@ -256,11 +262,11 @@ func (d *dash) liveSessionRows(ctx context.Context) []Session {
 	select {
 	case r := <-ch:
 		if r.err != nil {
-			return nil
+			return nil, false
 		}
-		return r.rows
+		return r.rows, true
 	case <-c.Done():
-		return nil
+		return nil, false
 	}
 }
 

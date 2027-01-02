@@ -419,6 +419,7 @@ func fitPatches(p *page, budget int) {
 // dash carries what the handlers share: the read-only Source, the redactor and
 // the diff cache. It holds no state of a session and writes nothing.
 type dash struct {
+	names         *nameStore // D270: the stored names of sessions; nil: none
 	src           Source
 	audit         AuditSource // read-only; nil when the audit feed is not enabled
 	red           *Redactor
@@ -475,7 +476,7 @@ func newDash(src Source, opts Options) *dash {
 	if now == nil {
 		now = time.Now
 	}
-	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
+	return &dash{names: newNameStore(opts.NamesFile), src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
 		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), live: opts.Live, liveOC: opts.LiveOpenCode, liveMachine: opts.LiveMachine, codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, logins: opts.Logins, settingsChangeOn: opts.SettingsChangeOn, machines: opts.Machines, profiles: opts.Profiles}
 }
 

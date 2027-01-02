@@ -943,7 +943,7 @@
  "live.list.now": "Şu an",
  "live.list.all": "Bütün ajanlar",
  "live.map.aria": "Ajanlarınızın canlı haritası",
- "live.map.work": "projelerde çalışıyor",
+ "live.map.work": "projelerde",
  "live.map.more": "{0} ajan daha çizilmedi",
  "live.map.more.line": "{0} ajan daha haritada çizilmedi; hepsini görmek için Liste'yi seçin.",
  "live.old": "Gösterilenler {0} geçerliydi; son yenileme başarısız oldu.",

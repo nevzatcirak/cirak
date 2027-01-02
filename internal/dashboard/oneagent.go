@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"hash/fnv"
 	"path"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/crafts"
 )
 
@@ -21,6 +23,9 @@ import (
 // name is the same at every request and after a restart. What cannot be kept without a store: a session that is ARCHIVED or DELETED frees its name for a younger session whose start name was the same (a collision: one pair in the list's length).
 //
 // FIX-3245 (#3255): every page reads these names from one place (dash.sessionNames): the same pool, the same order.
+
+// errPoolUnread is the build of the names that found no list: nothing is named and nothing is cached.
+var errPoolUnread = errors.New("the list of sessions was not read")
 
 // nameIn is what a session gives to its naming.
 type nameIn struct {
@@ -78,7 +83,11 @@ func (d *dash) sessionNames(ctx context.Context, taken []string) map[string]stri
 	build := func(c context.Context) ([]byte, error) {
 		var pool []nameIn
 		if d.src != nil {
-			for _, r := range d.liveSessionRows(c) {
+			rows, ok := d.liveSessionRowsRead(c)
+			if !ok { // FIX-3245-2 (B's P3-2 of #3261): a list that could not be read names nobody and is not kept, not even for a second
+				return nil, errPoolUnread
+			}
+			for _, r := range rows {
 				pool = append(pool, nameIn{ID: r.ID, Title: r.Title, Created: r.Created})
 			}
 		}
@@ -86,7 +95,7 @@ func (d *dash) sessionNames(ctx context.Context, taken []string) map[string]stri
 		for _, n := range ts {
 			tk[n] = true
 		}
-		return json.Marshal(sessionAgentNames(pool, tk))
+		return json.Marshal(d.names.names(pool, tk, d.nowOrReal()))
 	}
 	var body []byte
 	var err error
@@ -94,8 +103,13 @@ func (d *dash) sessionNames(ctx context.Context, taken []string) map[string]stri
 		body, err = build(ctx)
 	} else {
 		var m modelResult
-		m, err = d.model(ctx, "names\x00"+strings.Join(ts, ","), build)
+		key := "names\x00" + strings.Join(ts, ",")
+		m, err = d.model(ctx, key, build)
 		body = m.body
+		if errors.Is(err, errPoolUnread) { // a list that was not read is not kept, not even for a second (B's P3-2 of #3261)
+			person, _ := access.PersonFrom(ctx)
+			d.models.forget(person + "\x01" + key)
+		}
 	}
 	out := map[string]string{}
 	if err == nil {
@@ -143,4 +157,12 @@ func sessionPlace(root string) string {
 		return b
 	}
 	return ""
+}
+
+// nowOrReal is the page's clock; a bare page (a test's) has none.
+func (d *dash) nowOrReal() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return time.Now()
 }
