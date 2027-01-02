@@ -75,6 +75,7 @@ type Daemon struct {
 	// EventsStatus, when not 0, is the status GET /events answers with.
 	EventsStatus int
 	ImageUser    string
+	ImageUserOf  map[string]string // an image's own user by its reference, over ImageUser (a test that needs the proxy's image to differ from the worker's)
 	NoImage      bool
 	FailAll      bool
 	// ImageStays makes the image's own command a long-lived one (an operator's `sleep infinity` image); the default is a Debian image, whose `bash` ends at once without a terminal.
@@ -340,7 +341,11 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "No such image: SECRETREF"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"Config": map[string]any{"User": d.ImageUser}})
+		user := d.ImageUser
+		if u, ok := d.ImageUserOf[strings.TrimSuffix(strings.TrimPrefix(p, "/images/"), "/json")]; ok {
+			user = u
+		}
+		writeJSON(w, 200, map[string]any{"Config": map[string]any{"User": user}})
 	case r.Method == http.MethodPost && p == "/networks/create":
 		var b map[string]any
 		_ = json.Unmarshal(body, &b)

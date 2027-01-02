@@ -103,7 +103,7 @@ func TestTheListSaysWhichWorkspacesExistWhatEachIsDoingAndWhyOneDidNotStart(t *t
 	for _, want := range []string{
 		`<h1 id="h-main">Workspaces</h1>`,
 		`<a href="/workspaces/` + wsA + `"><strong>acme-api</strong></a>`,
-		`Working`, `Asleep`, `Failed`, `The worker image is missing.`,
+		`Working`, `Asleep`, `Failed`, `The worker image, or the egress proxy image, is not in the container daemon`,
 		`Used 3 h ago`, `Used 1 d ago`, `Used 5 min ago`,
 		`The profile changed after this workspace started. Restart it to apply.`,
 	} {
@@ -174,7 +174,7 @@ func TestThePageSaysTheStateTheNextStepAndLeavesTheSlotsForPortsAndVSCode(t *tes
 		t.Error("the ID is shown on the page of one workspace (D212: only the removal asks for it)")
 	}
 	failed := wsGet(t, src, "/workspaces/"+wsC).Body.String()
-	for _, want := range []string{"The workspace could not start.", "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md."} {
+	for _, want := range []string{"The workspace could not start.", "The worker image, or the egress proxy image, is not in the container daemon, and Cirak never pulls one."} {
 		if !strings.Contains(failed, want) {
 			t.Errorf("the failed page lacks %q\n%s", want, failed)
 		}
@@ -273,7 +273,7 @@ func TestAnAbsurdNumberOfRowsAndOverlongFieldsAreBounded(t *testing.T) {
 // reason is a change of this list (the test is the reminder).
 func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 	reasons := []string{
-		workspace.ReasonImage, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
+		workspace.ReasonImage, workspace.ReasonImageRoot, workspace.ReasonFilterRefused, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonDaemonUnreachable, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
 		workspace.ReasonSecretMissing, workspace.ReasonProfileUntrusted, workspace.ReasonProfileSecrets, workspace.ReasonClaudeAuthDefault, workspace.ReasonQuota, workspace.ReasonBusy,
 		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonContainerExited, workspace.ReasonWrapperOld, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
 		workspace.ReasonProxy, workspace.ReasonNoModelHost, workspace.ReasonCacheFull, workspace.ReasonWorkBody, workspace.ReasonWorkOld,
@@ -290,7 +290,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		}
 		seen[r] = s
 	}
-	if len(reasons) != 25 {
+	if len(reasons) != 28 {
 		t.Errorf("the list holds %d reasons", len(reasons))
 	}
 	for r := range workspaceReasonSentences {

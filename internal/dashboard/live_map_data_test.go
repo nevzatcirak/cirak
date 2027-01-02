@@ -104,7 +104,7 @@ func liveMapHome(t *testing.T, h http.Handler, lang string) string {
 func TestHomeCarriesTheHiddenLiveSectionWithItsWordsAndTheScript(t *testing.T) {
 	h := liveMapFixture(t, "idle", false)
 	en := liveMapHome(t, h, "en")
-	for _, w := range []string{`<section id="live"`, ` hidden>`, `id="live-svg"`, `id="live-vm"`, `id="live-vl"`, `id="live-now"`, `id="live-feed"`, `id="live-words"`, `src="/dashboard-live.js"`, `<noscript><meta http-equiv="refresh" content="60"></noscript>`, `"state.waiting":"Waiting for you"`} {
+	for _, w := range []string{`<section id="live"`, ` hidden>`, `id="live-svg"`, `id="live-vm"`, `id="live-vl"`, `id="live-words"`, `src="/dashboard-live.js"`, `<noscript><meta http-equiv="refresh" content="60"></noscript>`, `"state.waiting":"Waiting for you"`} {
 		if !strings.Contains(en, w) {
 			t.Errorf("Home lacks %q", w)
 		}

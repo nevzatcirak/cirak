@@ -310,18 +310,19 @@ func TestASymlinkInTheTreeCirakWritesIsRefusedByAFilterThatLooksAtTheFiles(t *te
 	for _, c := range []struct {
 		name, src string
 		want      bool
+		rule      string
 	}{
-		{"a real directory", filepath.Join(root, "ws_real", "work"), true},
-		{"a workspace directory that is a symlink", filepath.Join(root, "ws_link", "work"), false},
-		{"a directory inside a workspace that is a symlink to /", filepath.Join(root, "ws_real", "claude"), false},
-		{"a source that does not exist", filepath.Join(root, "ws_real", "nope"), false},
+		{"a real directory", filepath.Join(root, "ws_real", "work"), true, ""},
+		{"a workspace directory that is a symlink", filepath.Join(root, "ws_link", "work"), false, "mount-link"},
+		{"a directory inside a workspace that is a symlink to /", filepath.Join(root, "ws_real", "claude"), false, "mount-link"},
+		{"a source that does not exist", filepath.Join(root, "ws_real", "nope"), false, "mount-unseen"}, // TRIAL-FIX-9: could not be looked at is not "is a link"
 	} {
 		why := f.mount(map[string]any{"Type": "bind", "Source": c.src, "Target": "/work"}, filepath.Base(filepath.Dir(c.src)))
 		if (why == "") != c.want {
 			t.Errorf("%s: refused by %q, admitted=%v want %v", c.name, why, why == "", c.want)
 		}
-		if !c.want && why != "mount-link" {
-			t.Errorf("%s: refused by %q, want mount-link", c.name, why)
+		if !c.want && why != c.rule {
+			t.Errorf("%s: refused by %q, want %s", c.name, why, c.rule)
 		}
 	}
 }

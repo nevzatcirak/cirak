@@ -25,6 +25,10 @@ const (
 	EnvDockerAppsVolume  = "CIRAK_WORKSPACE_DOCKER_APPS_VOLUME"
 	// EnvDockerDaemonUID (D189, DQ-R2482-1) is workspace.docker.daemon_uid: the uid of the Docker daemon behind the filter, the operator's word and never the filter's own; required with the filtered mode.
 	EnvDockerDaemonUID = "CIRAK_WORKSPACE_DOCKER_DAEMON_UID"
+	// EnvDockerUIDMap (D256, TRIAL-FIX-8) is workspace.docker.uid_map: the daemon's user map as the OPERATOR states it, lines of `inside outside count` joined by `;` (the text of /proc/<pid>/uid_map of the
+	// daemon's process). Cirak in a container cannot read that file (another PID namespace, a filter in between), so the map is the operator's word, as the daemon's uid is (D189); the provider proves it on the
+	// first workspace. Only with workspace.docker.mode filtered in the bind mode; its shape is checked by docker.ParseUIDMapText.
+	EnvDockerUIDMap = "CIRAK_WORKSPACE_DOCKER_UID_MAP"
 	// EnvAppsDir (WIRE-1a, task #1508) is the sixth key: the operator's directory of Cirak's parts (ADR-038 A1 VP1), optional with the docker provider.
 	EnvAppsDir = "CIRAK_WORKSPACE_APPS_DIR"
 	// EnvProfileSecrets (SECRETS-KEY, task #1592, D98) is the seventh key, workspace.profile_secrets: "1" opens the secrets gate of ADR-038 A2 section 5, "0" or unset keeps it
@@ -72,6 +76,8 @@ type Settings struct {
 	DockerStateVolume, DockerAppsVolume string
 	// DockerDaemonUID is workspace.docker.daemon_uid (D189): the daemon's uid in the filtered mode, 0 when not set.
 	DockerDaemonUID uint32
+	// DockerUIDMap is workspace.docker.uid_map (D256): the daemon's user map as the operator states it, "" when not set (the map is then read from /proc, as before).
+	DockerUIDMap string
 	// AppsDir is the host directory of Cirak's parts volume (VP1): bin/cirak-ws-run, bin/claude and the other apps, pinned by digest in the template. Empty: no workspace
 	// gets apps, and a Claude run in a workspace is refused with the closed reason apps_volume.
 	AppsDir string
@@ -141,6 +147,9 @@ func HostMemoryDefault(hostMiB int) int {
 var defaultTemplatePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 var egressImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
+
+// ValidEgressProxyImage says v is an image pinned by digest, name@sha256:<64 hex>: the shape workspace.egress_proxy_image takes (container-init checks it before it writes the configuration).
+func ValidEgressProxyImage(v string) bool { return egressImagePattern.MatchString(v) }
 
 // CheckEgressProxy is the start-time refusal of D106: with the docker provider, a template whose harness calls a model needs the egress proxy (a workspace network is internal, so
 // without it the run could only fail inside with the CLI's own API error). Without a templates file there is nothing to serve.
@@ -312,6 +321,7 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		}
 		s.DockerDaemonUID = uint32(n)
 	}
+	s.DockerUIDMap = env(EnvDockerUIDMap)
 	switch s.DockerMode {
 	case "":
 		s.DockerMode = DockerModeRootless
@@ -346,6 +356,8 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 	}
 	volume := s.DockerStateVolume != ""
 	switch {
+	case s.DockerUIDMap != "" && (s.DockerMode != DockerModeFiltered || volume):
+		return Settings{}, errors.New("workspace.docker.uid_map is only with workspace.docker.mode filtered in the bind mode (the rootless mode reads the daemon's map from its own process; volume mode has an identity map)")
 	case s.DockerDaemonUID != 0 && (s.DockerMode != DockerModeFiltered || volume):
 		return Settings{}, errors.New("workspace.docker.daemon_uid is only with workspace.docker.mode filtered in the bind mode (the rootless mode reads the owner of the daemon's own socket; volume mode has a daemon that runs as root, and none to name)")
 	case s.DockerMode == DockerModeFiltered && !volume && s.DockerDaemonUID == 0:

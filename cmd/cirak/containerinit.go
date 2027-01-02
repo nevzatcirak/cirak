@@ -18,12 +18,16 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // DOCKER-3 (task #2488, ADR-038 A17 4.2): the first start of Cirak in a container. `cirak container-init` runs once, in a one-shot service with the config volume mounted writable, and writes:
@@ -32,8 +36,9 @@ import (
 
 const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
        cirak container-init --config FILE --set-apps-dir DIR
+       cirak container-init --config FILE --set-uid-map "0 UID 1;1 SUB COUNT"
        cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
-                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] --docker-host unix:///SOCKET --daemon-uid UID]
+                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] [--egress-proxy-image NAME@sha256:HEX] [--default-template NAME] [--uid-map "0 UID 1;1 SUB COUNT"] --docker-host unix:///SOCKET --daemon-uid UID]
                             [--with-console --console-listen IP:PORT --console-dir DIR --console-password-dir DIR --gate-secret-file FILE [--console-email EMAIL]]
                             [--projects-dir DIR --remote-allow ORG[,ORG...]]
 
@@ -53,6 +58,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	origin := fs.String("public-origin", "", "the HTTPS origin the person reaches")
 	principal := fs.String("principal", "", "the named principal of the token")
 	validFor := fs.Duration("valid-for", 168*time.Hour, "how long the token lives (at most 168h)")
+	setUIDMap := fs.String("set-uid-map", "", "change workspace.docker.uid_map of the configuration that is there to the map the operator states (the lines of the daemon's /proc/<pid>/uid_map joined by ';'), and nothing else: what an upgrade of an older installation lacks (TRIAL-FIX-10)")
 	setApps := fs.String("set-apps-dir", "", "change workspace.apps_dir of the configuration that is there to DIR (the directory of the parts of the new release), and nothing else")
 	renew := fs.Bool("renew-cert", false, "make a new certificate and key for the address the configuration names, in the files it names, and change nothing else (the token stays)")
 	withWS := fs.Bool("with-workspaces", false, "also write the workspace part (needs the templates file the operator made)")
@@ -60,6 +66,11 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	stateDir := fs.String("state-dir", "", "workspace.state_dir (with --with-workspaces)")
 	artifactDir := fs.String("artifact-dir", "", "workspace.artifact_dir (with --with-workspaces)")
 	appsDir := fs.String("apps-dir", "", "workspace.apps_dir, the directory of Cirak's parts that `cirak workspace apps build` made, outside --state-dir (with --with-workspaces; empty: none)")
+	egressImage := fs.String("egress-proxy-image", "", "workspace.egress_proxy_image, the image of the egress proxy pinned by digest (name@sha256:<64 hex>; with --with-workspaces): a template whose harness calls a model cannot be served without it")
+	defaultTemplate := fs.String("default-template", "", "workspace.default_template, the template a cloned project's workspace is made from (with --with-workspaces; a name in the templates file): without it Chat's binding of a project is refused")
+	uidMap := fs.String("uid-map", "", "workspace.docker.uid_map, the daemon's user map as the operator states it: the lines of the daemon's /proc/<pid>/uid_map joined by ';' (with --with-workspaces; D256: Cirak in a container cannot read it; empty: the map is read from /proc, as on a host)")
+	claudeVersion := fs.String("claude-version", "", "harness.claude.versions, the ONE version of the person's own Claude Code that is in the parts (with --with-workspaces and --apps-dir; empty: the adapter stays off): the adapter then runs in single_user mode with harness.claude.command <apps-dir>/bin/claude; Cirak holds no Claude login or token")
+	claudeHome := fs.String("claude-home", "/var/lib/cirak", "harness.claude.home: the home directory of the Bridge's user in the image (with --claude-version)")
 	dockerHost := fs.String("docker-host", "", "workspace.docker.host, the filter's socket (with --with-workspaces)")
 	daemonUID := fs.Uint("daemon-uid", 0, "workspace.docker.daemon_uid, the uid of the Docker daemon behind the filter (with --with-workspaces; D189: yours to say, never the filter's)")
 	withConsole := fs.Bool("with-console", false, "also write the console part: the dashboard socket, the console's address, certificate, sockets, host, identity and the password sign-in directory (D188), and the gate's secret file")
@@ -82,6 +93,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "container-init: "+format+"\n", a...)
 		return 1
+	}
+	if flagGiven(fs, "set-uid-map") { // TRIAL-FIX-10 (#3171): an installation made before D256 has no statement of the daemon's map; the upgrade states it, in the one key
+		if *renew || fs.NFlag() != 2 || fs.NArg() != 0 || *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath {
+			return fail("--set-uid-map needs --config, an absolute clean path, and nothing else")
+		}
+		return setUIDMapKey(*cfgPath, *setUIDMap, stdout, fail)
 	}
 	if setSeen := flagGiven(fs, "set-apps-dir"); setSeen { // DOCKER-8-2 (D240): follow the new parts directory of an upgraded image; it takes no other flag but --config
 		if *renew || fs.NFlag() != 2 || fs.NArg() != 0 || *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath {
@@ -114,6 +131,24 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 			return fail("--apps-dir must be outside --state-dir (the Bridge refuses a parts directory inside the state tree, or above it): build the parts in a directory of their own")
 		}
 	}
+	if *uidMap != "" { // D256 (TRIAL-FIX-8): the statement is judged with the Bridge's own rules before a byte is written
+		if !*withWS {
+			return fail("--uid-map is part of the workspace part: give --with-workspaces too")
+		}
+		if _, err := docker.StatedUIDMap(*uidMap, uint32(*daemonUID)); err != nil {
+			return fail("--uid-map: %v (the lines of the daemon's /proc/<pid>/uid_map joined by ';', and one of them maps id 0 to --daemon-uid)", err)
+		}
+	}
+	if *claudeVersion != "" { // TRIAL-FIX-6 (#3122): the pin is one plain version, and the adapter needs the parts it runs from
+		switch {
+		case !*withWS || *appsDir == "":
+			return fail("--claude-version needs --with-workspaces and --apps-dir: the Claude Code of the person is in the parts")
+		case !claudeVersionRe.MatchString(*claudeVersion):
+			return fail("--claude-version must be one version such as 2.1.4 (what `claude --version` says first)")
+		case !filepath.IsAbs(*claudeHome) || filepath.Clean(*claudeHome) != *claudeHome || *claudeHome == "/":
+			return fail("--claude-home must be an absolute, clean path")
+		}
+	}
 	if fs.NArg() != 0 {
 		fmt.Fprint(stderr, containerInitUsage)
 		return 2
@@ -143,9 +178,32 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if _, err := security.NewRemoteWithMaxLifetime(*origin, *principal, expires, 168*time.Hour); err != nil {
 		return fail("--public-origin, --principal: %v", err)
 	}
+	if !*withWS && (*egressImage != "" || *defaultTemplate != "") {
+		return fail("--egress-proxy-image and --default-template are part of the workspace part: give --with-workspaces too")
+	}
 	if *withWS {
 		if fi, err := os.Stat(*templates); err != nil || !fi.Mode().IsRegular() {
 			return fail("--templates: %s is not a file: make the workspaces.json of your templates first (it names the images, which only you choose)", *templates)
+		}
+		// TRIAL-FIX-4: what the Bridge would refuse at its first start is refused here, at the first step, with the same words: a template that calls a model needs the egress proxy's image, and the
+		// default template must be one of the file's
+		if *egressImage != "" && !workspace.ValidEgressProxyImage(*egressImage) {
+			return fail("--egress-proxy-image must be an image pinned by digest: name@sha256:<64 hex>")
+		}
+		tplRaw, rerr := os.ReadFile(*templates)
+		if rerr != nil || len(tplRaw) > 1<<20 {
+			return fail("--templates: %s cannot be read, or is over 1 MiB", *templates)
+		}
+		ts, perr := workspace.ParseTemplates(tplRaw)
+		if perr != nil {
+			return fail("--templates: %v", perr)
+		}
+		wsSet := workspace.Settings{Provider: "docker", EgressProxyImage: *egressImage, DefaultTemplate: *defaultTemplate}
+		if cerr := workspace.CheckEgressProxy(wsSet, ts); cerr != nil {
+			return fail("%v (container-init takes it as --egress-proxy-image)", cerr)
+		}
+		if cerr := workspace.CheckDefaultTemplate(wsSet, ts); cerr != nil {
+			return fail("--default-template: %v", cerr)
 		}
 		if *daemonUID == 0 || *daemonUID > 1<<31-1 {
 			return fail("--daemon-uid must be the uid of the Docker daemon behind the filter (above 0): the operator says it, the filter's own word is never taken")
@@ -193,10 +251,22 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if *withWS {
 		ws := map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
 			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
+		if *uidMap != "" {
+			ws["docker"].(map[string]any)["uid_map"] = *uidMap // D256
+		}
 		if *appsDir != "" {
 			ws["apps_dir"] = *appsDir
 		}
+		if *egressImage != "" {
+			ws["egress_proxy_image"] = *egressImage
+		}
+		if *defaultTemplate != "" {
+			ws["default_template"] = *defaultTemplate
+		}
 		m["workspace"] = ws
+		if *claudeVersion != "" { // TRIAL-FIX-6 (#3122): the adapter is on, in single_user mode, with the command and the pin where the parts are; no login or token is written
+			m["harness"] = map[string]any{"claude": map[string]any{"mode": claudeModeSingleUser, "command": filepath.Join(*appsDir, "bin", "claude"), "versions": *claudeVersion, "home": *claudeHome}}
+		}
 	}
 	cp.addTo(m, *withWS)
 	cfg, err := json.MarshalIndent(m, "", "  ")
@@ -256,7 +326,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	fmt.Fprintf(stdout, "container-init: first start done. Wrote %s, %s, %s and %s; the connector token is in %s and is not printed here.\n", *cfgPath, *certFile, *keyFile, *lockDir, *tokenFile)
 	fmt.Fprintf(stdout, "container-init: the token ends %s. The connector's values: docker compose exec cirak cirak connect. The page to open is the proxy's, on the host's loopback port.\n", expires.Format(time.RFC3339))
 	if cp.console {
-		fmt.Fprintf(stdout, "container-init: the console is on the host's loopback (the port is CIRAK_CONSOLE_PORT in your .env): open https://localhost:PORT; your browser warns once about the certificate this first start made. The one-time setup code is in the log of the console: docker compose logs cirak-console. You set your own password with it.\n")
+		fmt.Fprintf(stdout, "container-init: the console is on the host's loopback (the port is CIRAK_CONSOLE_PORT in your .env): open https://localhost (port 443: the console's gate takes a host name with no port; another CIRAK_CONSOLE_PORT needs a proxy of yours that sends Host: localhost); your browser warns once about the certificate this first start made. The one-time setup code is in the log of the console: docker compose logs cirak-console. You set your own password with it.\n")
 	}
 	fmt.Fprintf(stdout, "container-init: to renew the token before that day: docker compose run --rm --no-deps cirak-init token rotate --config %s && docker compose restart cirak\n", *cfgPath)
 	return 0
@@ -517,6 +587,9 @@ func (p consoleProjectsParts) dirs() []string {
 }
 
 // flagGiven says the flag was named on the command line (an empty value counts: it is then refused, not taken for "not given").
+// claudeVersionRe is the pin of the person's Claude Code: one plain version, the first word `claude --version` says.
+var claudeVersionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
 func flagGiven(fs *flag.FlagSet, name string) bool {
 	given := false
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
@@ -558,6 +631,11 @@ func setAppsDir(cfgPath, dir string, stdout io.Writer, fail func(string, ...any)
 		return fail("--set-apps-dir: the configuration has no workspace part")
 	}
 	ws["apps_dir"] = dir
+	if h, ok := m["harness"].(map[string]any); ok { // TRIAL-FIX-6: the command of the adapter is in the parts: it follows them
+		if c, ok := h["claude"].(map[string]any); ok && c["command"] != nil {
+			c["command"] = filepath.Join(dir, "bin", "claude")
+		}
+	}
 	out, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fail("%v", err)
@@ -579,5 +657,65 @@ func setAppsDir(cfgPath, dir string, stdout io.Writer, fail func(string, ...any)
 		return fail("%v", err)
 	}
 	fmt.Fprintf(stdout, "container-init: workspace.apps_dir is now %s (it was %s): restart cirak so that it reads it\n", dir, old)
+	return 0
+}
+
+// setUIDMapKey changes workspace.docker.uid_map of the configuration that is there (TRIAL-FIX-10) and nothing else, the way setAppsDir changes the parts directory: the file is read as JSON, the statement is
+// judged with the Bridge's own rules (docker.StatedUIDMap: the lines, and id 0 to workspace.docker.daemon_uid), the result is parsed again before it is written next to the file and renamed over it, and a
+// refusal leaves the file as it was. The same statement again changes nothing.
+func setUIDMapKey(cfgPath, text string, stdout io.Writer, fail func(string, ...any) int) int {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fail("--set-uid-map: %s is not there: the first start was not done", cfgPath)
+	}
+	f, err := config.Parse(raw)
+	if err != nil {
+		return fail("--set-uid-map: the configuration is not accepted: %v", err)
+	}
+	if f.Values["workspace.provider"].Str != "docker" || f.Values["workspace.docker.mode"].Str != "filtered" || f.Values["workspace.docker.state_volume"].Str != "" {
+		return fail("--set-uid-map: the configuration has no workspace part in the filtered bind mode: there is no daemon map to state")
+	}
+	daemon, err := strconv.ParseUint(f.Values["workspace.docker.daemon_uid"].Str, 10, 32)
+	if err != nil || daemon == 0 {
+		return fail("--set-uid-map: the configuration names no workspace.docker.daemon_uid")
+	}
+	if _, err := docker.StatedUIDMap(text, uint32(daemon)); err != nil {
+		return fail("--set-uid-map: %v (the lines of the daemon's /proc/<pid>/uid_map joined by ';', and one of them maps id 0 to workspace.docker.daemon_uid)", err)
+	}
+	if f.Values["workspace.docker.uid_map"].Str == text {
+		fmt.Fprintf(stdout, "container-init: workspace.docker.uid_map is already what you state: nothing is changed\n")
+		return 0
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fail("--set-uid-map: the configuration is not a JSON object: %v", err)
+	}
+	ws, _ := m["workspace"].(map[string]any)
+	dk, _ := ws["docker"].(map[string]any)
+	if dk == nil {
+		return fail("--set-uid-map: the configuration has no workspace.docker part")
+	}
+	dk["uid_map"] = text
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fail("%v", err)
+	}
+	if _, err := config.Parse(out); err != nil {
+		return fail("--set-uid-map: the configuration it would write is not accepted by the program's own parser: %v", err)
+	}
+	fi, err := os.Stat(cfgPath)
+	if err != nil {
+		return fail("--set-uid-map: %v", err)
+	}
+	tmp := cfgPath + ".new"
+	_ = os.Remove(tmp)
+	if err := createExclusive(tmp, out, fi.Mode().Perm()); err != nil {
+		return fail("%v", err)
+	}
+	if err := os.Rename(tmp, cfgPath); err != nil {
+		_ = os.Remove(tmp)
+		return fail("%v", err)
+	}
+	fmt.Fprintf(stdout, "container-init: workspace.docker.uid_map is now stated: restart cirak so that it reads it\n")
 	return 0
 }

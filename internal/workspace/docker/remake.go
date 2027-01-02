@@ -210,7 +210,7 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 		return ContainerBody{}, fail(err)
 	}
 	if !imageUser.MatchString(img.Config.User) {
-		return ContainerBody{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
+		return ContainerBody{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImageRoot}
 	}
 	cuid, err := p.containerUIDOf(img.Config.User)
 	if err != nil {

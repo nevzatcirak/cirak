@@ -28,6 +28,11 @@ type homeNeed struct {
 	FaceSrc, Letter string
 	Title, Sub      string
 	Href, Link      string
+	AgentHref       string       // the agent's page, when the model knows whose session asks: Home lists the agent once
+	SessionID       string       // the session that asks (a permission or a question): V6-1b names its agent on the card when the model knows whose session it is
+	Permission      bool         // the session asks for a permission (else a question)
+	BaseSub         string       // the card's second line without the session's title before it
+	About           string       // the session's own title, for a card that cannot name an agent
 	Merge           *homeMerge   // MRG-2: a request from Chat to merge a pull request: Merge, Decline and the files
 	Cleanup         *homeCleanup // CLEAN-UP-REQUEST: a request from Chat to remove an agent, a workspace or a project: Remove and No
 }
@@ -50,6 +55,9 @@ type homeAgent struct {
 }
 
 type homeView struct {
+	// V6 is Home as the v6 drawing has it (V6-1, D265); pm is the projects model it was made from.
+	V6 homeV6
+	pm *ProjectPagesModel
 	// Total is how many things wait for the person's yes (the heading's number, whatever Needs lists).
 	Total   int
 	Heading string
@@ -186,7 +194,7 @@ func homeNeeds(l i18n.Lang, rows []sessionRow) (out []homeNeed, total int) {
 			continue
 		}
 		who := ""
-		n := homeNeed{Href: r.Href}
+		n := homeNeed{Href: r.Href, SessionID: r.ID, Permission: r.State == "waiting_for_permission"}
 		if r.IsAgent && r.AgentLabel != "" && r.AgentLabel != "-" {
 			who = displayName(r.AgentLabel) // Hopper, not hopper (CONSOLE-FIT-4)
 			n.FaceSrc, n.Letter = agentFace(strings.ToLower(r.AgentLabel))
@@ -211,6 +219,7 @@ func homeNeeds(l i18n.Lang, rows []sessionRow) (out []homeNeed, total int) {
 			n.Link = l.T("home.need.question.link")
 		}
 		if about != "" {
+			n.About, n.BaseSub = about, n.Sub
 			n.Sub = l.T("home.need.about", about, n.Sub)
 		}
 		if n.Href == "" {
@@ -299,6 +308,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge
 			m = d.withHomeRows(ctx, m)
+			h.pm = &m
 			h.Working, h.Finished = d.homeAgents(l, m, now)
 			h.Rows, h.RowsTotal, h.Filters, h.ShowAll, h.ShowAllText = homeTable(l, m, now, q)
 			if len(needs) == 0 && !homeHasMerge(m, now) && !homeHasCleanup(l, m, now) {
@@ -331,10 +341,17 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 			}
 		}
 	}
+	pm := ProjectPagesModel{}
+	if h.pm != nil {
+		pm = *h.pm
+	}
+	nameNeeds(l, pm, h.Needs)
+	h.V6 = d.buildHomeV6(ctx, l, rows, pm, total, now, h.Needs)
+	total = max(total, h.V6.WaitsTotal)
 	h.Total = total
-	h.Heading = homeHeading(l, total) // the count is of everything that waits, not of what is listed
-	if total > len(h.Needs) {         // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
-		h.More = l.N("home.more", total-len(h.Needs))
+	h.Heading = homeHeading(l, total)                                // the count is of everything that waits, not of what is listed
+	if listed := len(h.V6.Cards) + len(h.V6.Waits); total > listed { // what is listed is the cards and the rows under "Waits for you", requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
+		h.More = l.N("home.more", total-listed)
 	}
 	return h
 }
@@ -562,10 +579,12 @@ func agentJob(a ProjectAgentRow) string {
 // had a job: no title, no first request, no run), Stopped (its workspace is stopped; with the reason when the idle rule stopped it), else Finished (it ran and nothing runs or waits).
 // The sleep of a workspace is not a word of the list.
 func agentStateWord(l i18n.Lang, a ProjectAgentRow, ws ProjectWorkspaceRow, waits bool) string {
+	// V6-1 (D265): the state is decided by agentStateOf and nowhere else; the words here are those of the pages that are not redrawn yet (the Projects pages).
+	st := stateOfAgent(l, a, ws, waits, time.Time{})
 	switch {
-	case waits || a.Waiting:
+	case st.Kind == StateWaits:
 		return l.T("state.waiting")
-	case a.Running:
+	case st.Kind == StateWorks:
 		return l.T("state.working")
 	case a.Title == "" && a.FirstRequest == "" && a.LastRun.IsZero():
 		return l.T("state.ready")

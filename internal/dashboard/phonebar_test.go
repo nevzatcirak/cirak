@@ -182,7 +182,7 @@ func TestASlowSourceNeverHoldsAPageForTheNumberOfTheBar(t *testing.T) {
 // Home's own figure is the page's: it counts what it lists, and the number on its icon is the heading's
 func TestHomesIconSaysTheNumberOfItsOwnHeading(t *testing.T) {
 	body := s4Home(t, &fakeSource{rows: waitingRows(3)}, nil, Options{})
-	if !strings.Contains(body, "3 things wait for you") && !strings.Contains(body, "Three things wait for you") {
+	if !strings.Contains(body, "3 things wait for you") && !strings.Contains(body, "hree things wait for you") {
 		t.Fatalf("Home's heading: %.400s", body)
 	}
 	if bar := barOf(t, body); !strings.Contains(bar, `<span class="nav-count">3</span>`) {

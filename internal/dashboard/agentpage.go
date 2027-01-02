@@ -206,8 +206,9 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 					}
 					v.Tab, v.Open = agentTabChanges, d.openChangedFile(ctx, v, w.ID, a.Name, a.Directory, open)
 				}
+				waits := agentWaits(waitingAgents(m, d.now()), waitingSessions(d.liveSessionRows(ctx)), project, w.Name, a)
 				switch {
-				case a.Session != "" && waitingSessions(d.liveSessionRows(ctx))[a.Session]: // LIVE-NITS (#3100 item 4): a permission or a question waits, as the live map and the list at the left say
+				case waits: // the one answer (agentWaits): a request of Chat, a permission or a question waits, as Home, the live map and the list at the left say
 					v.State = l.T("state.waiting")
 				case a.Running && v.Work != nil && v.Work.Open:
 					v.State = workingFor(l, v.Work.Started, d.now())
@@ -218,7 +219,7 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				default:
 					v.State = l.T("agent.noRun", idleWord(l, w.State))
 				}
-				v.Facts, v.Live = agentFacts(l, v, a.Branch, d.liveAgentOf(ctx, project, w, a)), v.Tab == ""
+				v.Facts, v.Live = agentFacts(l, v, a.Branch, d.liveAgentOf(ctx, project, w, a, waits)), v.Tab == ""
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
 					views[0].WID = w.ID

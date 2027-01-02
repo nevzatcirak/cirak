@@ -39,11 +39,11 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 <link rel="stylesheet" href="/dashboard-live.css">
 {{end}}{{end}}<script src="/theme.js"></script>{{with .Words}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
-<link rel="stylesheet" href="/look.css">
+<link rel="stylesheet" href="/v6.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap{{if .OverviewPage}} v6 in{{end}}"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
 <p class="banner" id="stale" role="status" hidden></p>
 {{if .ListPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sessions</h1>
@@ -91,29 +91,23 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </div>
 </div>
 </section>{{end}}
-{{if .OverviewPage}}{{if .Home.Quiet}}<section aria-labelledby="h-main" class="cards home home--quiet"><div class="hq"><div class="hq-left">
-<h1 id="h-main">{{.Home.Heading}}</h1>
-{{with .Home.Status}}<p class="home-status label{{if $.Home.StatusWarn}} home-status--warn{{end}}">{{.}}</p>
-{{end}}{{with .Home.Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "home.say.h"}}</h2><p class="home-say-text">“{{.}}”</p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "home.say.copy"}}</button></section>
-{{end}}{{with .Home.NoAgents}}<p class="label home-none">{{.}}</p>{{end}}</div>
-{{if or .Home.Working .Home.Last .Home.Ready}}<div class="hq-right">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">{{t $.Lang "home.working"}}</h2><ul class="hrows">
-{{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}<span class="hrow-quiet">{{.Quiet}}</span></span>{{if .When}}<span class="hrow-when">{{.When}}</span>{{end}}</a></li>
-{{end}}</ul></section>{{end}}{{if .Home.Last}}<section aria-labelledby="h-last"><h2 id="h-last" class="home-h">{{t $.Lang "home.finishedLast"}}</h2><ul class="hrows">
-{{range .Home.Last}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}<span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}" data-loc="day">{{.When}}</time></a></li>
-{{end}}</ul></section>{{end}}{{if .Home.Ready}}<section aria-labelledby="h-ready"><h2 id="h-ready" class="home-h">{{t $.Lang "home.ready"}}</h2><ul class="hrows">
-{{range .Home.Ready}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}<span class="hrow-quiet">{{.Quiet}}</span></span><span class="hrow-when">{{.When}}</span></a></li>
-{{end}}</ul>{{with .Home.ReadyMoreText}}<p class="label home-more">{{.}}</p>{{end}}</section>{{end}}</div>{{end}}</div>
-{{template "livemap" .}}{{template "hometable" .}}{{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{end}}</section>{{else}}<section aria-labelledby="h-main" class="cards home">
-<h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}{{t .Lang "home.overview"}}{{end}}</h1>
-{{if .Home.Any}}<div class="home-grid">
-{{if .Home.Needs}}<div><ul class="needs" aria-label="{{t .Lang "home.needs.aria"}}">
-{{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Cleanup}}{{with .Cleanup}}<p class="label">{{t $.Lang "home.cleanup.by" .By}}{{if .Reason}}. {{t $.Lang "home.cleanup.reason"}} {{.Reason}}{{end}}</p><p class="label">{{t $.Lang "home.cleanup.goes"}} {{range $i, $g := .Goes}}{{if $i}}; {{end}}{{$g}}{{end}}</p><p class="label">{{t $.Lang "home.cleanup.stays"}} {{range $i, $g := .Stays}}{{if $i}}; {{end}}{{$g}}{{end}}</p>{{if .Against}}<p class="label">{{t $.Lang "home.cleanup.against"}} {{range $i, $g := .Against}}{{if $i}}; {{end}}{{$g}}{{end}}</p>{{end}}<p class="label">{{t $.Lang "home.cleanup.ends" .Ends}}</p><p class="need-acts"><button class="btn btn--primary" type="button" data-cleanup="yes" data-kind="{{.Kind}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.cleanup.yes"}}</button> <button class="btn" type="button" data-cleanup="no" data-kind="{{.Kind}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.cleanup.no"}}</button></p><p class="label" role="status" aria-live="polite" data-cleanup-result></p>{{end}}{{else if .Merge}}<p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>{{t $.Lang "home.merge"}}</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">{{t $.Lang "home.merge.see" .Merge.FilesText}}</a></p>{{template "mergeQuiet" .Merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
-{{end}}</ul>{{with $.Home.More}}<p class="label">{{.}}</p>{{end}}</div>{{end}}
-</div>{{end}}
-{{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{end}}
-{{template "livemap" .}}{{template "hometable" .}}</section>{{end}}{{end}}
+{{if .OverviewPage}}<div id="home">
+<h1 id="h-main">{{with .Home.V6.Title}}{{.}}{{else}}{{t .Lang "home.heading.0"}}{{end}}</h1>
+{{with .Home.V6.Status}}<p class="sub{{if $.Home.V6.StatusWarn}} badt{{end}}">{{.}}</p>
+{{end}}{{if .Home.V6.Cards}}<div role="group" aria-label="{{t .Lang "home.needs.aria"}}">{{end}}{{range .Home.V6.Cards}}<section class="wait">{{if .FaceSrc}}<span class="face"><img src="{{.FaceSrc}}" alt="" width="44" height="44"></span>{{else}}<span class="face" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Cleanup}}{{with .Cleanup}}<p class="label">{{t $.Lang "home.cleanup.by" .By}}{{if .Reason}}. {{t $.Lang "home.cleanup.reason"}} {{.Reason}}{{end}}</p><p class="label">{{t $.Lang "home.cleanup.goes"}} {{range $i, $g := .Goes}}{{if $i}}; {{end}}{{$g}}{{end}}</p><p class="label">{{t $.Lang "home.cleanup.stays"}} {{range $i, $g := .Stays}}{{if $i}}; {{end}}{{$g}}{{end}}</p>{{if .Against}}<p class="label">{{t $.Lang "home.cleanup.against"}} {{range $i, $g := .Against}}{{if $i}}; {{end}}{{$g}}{{end}}</p>{{end}}<p class="label">{{t $.Lang "home.cleanup.ends" .Ends}}</p><p class="need-acts"><button class="btn main" type="button" data-cleanup="yes" data-kind="{{.Kind}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.cleanup.yes"}}</button> <button class="btn" type="button" data-cleanup="no" data-kind="{{.Kind}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.cleanup.no"}}</button></p><p class="label" role="status" aria-live="polite" data-cleanup-result></p>{{end}}{{else if .Merge}}<p class="need-acts"><button class="btn main" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>{{t $.Lang "home.merge"}}</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">{{t $.Lang "home.merge.see" .Merge.FilesText}}</a></p>{{template "mergeQuiet" .Merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn main" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></section>
+{{end}}{{if .Home.V6.Cards}}</div>{{end}}{{with .Home.V6}}{{if .Waits}}<section class="hwaits" aria-labelledby="h-waits"><div class="sec"><h2 id="h-waits">{{t $.Lang "v6.h.waits"}}</h2><span>{{.WaitsN}}</span></div><ul>
+{{range .Waits}}{{template "v6row" .}}
+{{end}}</ul></section>{{end}}{{end}}{{with .Home.More}}<p class="soft">{{.}}</p>{{end}}{{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
+{{end}}{{with .Home.V6}}{{if or .Works .Done .Sleeps .Waits .Cards}}<div class="hm" id="hm" data-mode="list">
+<section class="hrun" aria-labelledby="h-works"><div class="sec"><h2 id="h-works">{{t $.Lang "v6.h.works"}}</h2><span>{{.WorksN}}</span>{{if $.Home.LiveOn}}<nav class="seg" aria-label="{{t $.Lang "v6.view"}}"><button type="button" id="live-vm" aria-pressed="false">{{t $.Lang "v6.view.map"}}</button><button type="button" id="live-vl" aria-pressed="true">{{t $.Lang "v6.view.list"}}</button></nav>{{end}}</div>
+{{if .Works}}<ul>
+{{range .Works}}{{template "v6row" .}}
+{{end}}</ul>{{end}}</section>
+{{template "livemap" $}}<div class="hrest">{{if .Done}}<div class="sec"><h2>{{t $.Lang "v6.h.done"}}</h2><span>{{.DoneN}}</span></div><ul>
+{{range .Done}}{{template "v6row" .}}
+{{end}}</ul>{{end}}{{if .Sleeps}}<details class="hsleep"><summary class="fold"><span><b>{{tn $.Lang "v6.sleeps" .SleepN}}</b> <span class="soft">{{.SleepNames}}</span></span><span class="act"><span class="hs-show">{{t $.Lang "v6.show"}}</span><span class="hs-hide">{{t $.Lang "v6.hide"}}</span></span></summary><ul>
+{{range .Sleeps}}{{template "v6row" .}}
+{{end}}</ul></details>{{end}}</div></div>{{else}}<p class="soft">{{t $.Lang "v6.empty"}}</p>{{end}}{{end}}</div>{{end}}
 {{if .ExecPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Executions</h1>
 <div class="card">
@@ -436,14 +430,10 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{range .Rows}}<dt>{{.Label}}</dt><dd>{{template "parts" .Parts}}</dd>
 {{end}}</dl>
 <p class="label">{{.Note}}</p>{{end}}
-{{define "livemap"}}{{if .Home.LiveOn}}<section id="live" class="live" aria-labelledby="h-live" hidden><div class="live-bar"><h2 id="h-live" class="home-h">{{t .Lang "live.h"}}</h2><div role="group" aria-label="{{t .Lang "live.view"}}"><button class="btn" type="button" id="live-vm" aria-pressed="true">{{t .Lang "live.vm"}}</button> <button class="btn" type="button" id="live-vl" aria-pressed="false">{{t .Lang "live.vl"}}</button></div></div>
-<p id="live-age" class="label" role="status" hidden></p><div class="live-cols"><div id="live-map"><p id="live-more" class="label" role="status" hidden></p><svg id="live-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t .Lang "live.map.aria"}}"></svg></div><div><h3 id="live-nowh" class="home-h">{{t .Lang "live.list.now"}}</h3><ul id="live-now" class="hrows"></ul><div id="live-latest"><h3 class="home-h">{{t .Lang "live.latest"}}</h3><ul id="live-feed" class="live-feed"></ul></div></div></div>
+{{define "livemap"}}{{if .Home.LiveOn}}<section id="live" class="live" aria-labelledby="h-live" hidden><h2 id="h-live">{{t .Lang "v6.h.map"}}</h2>
+<p id="live-age" class="label" role="status" hidden></p><div id="live-map"><p id="live-more" class="label" role="status" hidden></p><svg id="live-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t .Lang "live.map.aria"}}"></svg></div>
 <script type="application/json" id="live-words">{{liveWords .Lang}}</script></section>{{end}}{{end}}
-{{define "hometable"}}{{if .Home.Rows}}<section class="home-table" aria-labelledby="h-table"><h2 id="h-table" class="home-h">{{t .Lang "home.table.aria"}}</h2>
-{{if .Home.Filters}}<nav class="ht-filter" aria-label="{{t .Lang "home.table.filter"}}">{{range .Home.Filters}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>
-{{end}}<ul class="hrows ht-rows">
-{{range .Home.Rows}}<li><a class="hrow ht-row{{if .Waiting}} hrow--wait{{end}}" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{if .Kind}}<span class="ht-kind">{{.Kind}}</span>{{end}}<span class="ht-proj-n" title="{{.Project}}">{{.Project}}</span></span><span class="ht-job{{if .NoJob}} ht-nojob{{end}}">{{.Job}}</span><span class="ht-state{{if .Working}} ht-working{{end}}{{if .Waiting}} ht-waiting{{end}}">{{.State}}</span>{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="day">{{.When}}</time>{{end}}</a></li>
-{{end}}</ul>{{with .Home.ShowAll}}<p class="ht-more"><a href="{{.}}">{{$.Home.ShowAllText}}</a></p>{{end}}</section>{{end}}{{end}}
+{{define "v6row"}}<li><a class="row{{if .Running}} run{{end}}" href="{{.Href}}">{{if .FaceSrc}}<span class="face"><img src="{{.FaceSrc}}" alt="" width="44" height="44"></span>{{else}}<span class="face" aria-hidden="true">{{.Letter}}</span>{{end}}<span><b class="one">{{.Name}}</b><small class="one">{{.Where}}</small></span><span class="w"><span class="one{{if .NoJob}} soft{{end}}">{{.Job}}</span><small class="one{{if eq .Tone "act"}} act{{else if eq .Tone "bad"}} badt{{end}}">{{.Now}}</small></span><span class="t num">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="{{.Loc}}">{{.When}}</time>{{else}}{{.When}}{{end}}</span></a></li>{{end}}
 {{define "perm"}}<span class="{{chipClass .Tone}}">{{.Label}}</span> {{template "parts" .Parts}}{{end}}
 {{define "parts"}}{{range .}}{{if eq .Kind "chip"}}<span class="{{chipClass .Tone}}">{{.Text}}</span>{{else if eq .Kind "code"}}<code>{{.Text}}</code>{{else if eq .Kind "time"}}<time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>, {{.Abs}}{{else if eq .Kind "abstime"}}<time datetime="{{.ISO}}" data-abs>{{.Abs}}</time>{{else}}{{.Text}}{{end}}{{end}}{{end}}{{define "livebadges"}}{{range .Badges}}<span class="{{chipClass .Tone}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Label}}</span> {{end}}{{end}}{{define "live"}}{{template "livebadges" .}}{{if .Text}}<span class="label">{{.Text}}</span>{{end}}{{end}}
 `))

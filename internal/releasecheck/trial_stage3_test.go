@@ -71,7 +71,7 @@ func newStage(t *testing.T, scriptBody string) *stageEnv {
 		}
 	}
 	fake("sleep", "exit 0\n") // the waiting loops do not wait
-	s.env = []string{"PATH=" + s.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "TRIAL=" + s.trial, "CIRAK_IMAGE_ONE=x@sha256:" + strings.Repeat("a", 64), "WORKER_IMAGE=w@sha256:" + strings.Repeat("b", 64),
+	s.env = []string{"PATH=" + s.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "TRIAL=" + s.trial, "CIRAK_IMAGE_ONE=x@sha256:" + strings.Repeat("a", 64), "WORKER_IMAGE=w@sha256:" + strings.Repeat("b", 64), "EGRESS_IMAGE=p@sha256:" + strings.Repeat("e", 64),
 		"TRIAL_REGISTRY=127.0.0.1:5001", "PARTS_RELEASE=v0.0.1", "PROJECT_REMOTE=org/repo", "LC_ALL=C"}
 	// a docker that logs, and whose `compose` refuses with a sentence that a loop could print again and again
 	fake("docker", `echo "docker $*" >> "`+filepath.Join(t.TempDir(), "unused")+`"

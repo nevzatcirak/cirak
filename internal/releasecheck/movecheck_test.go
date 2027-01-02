@@ -358,7 +358,7 @@ func TestTheSubnetIsTheOneTheComposeFileUsesByDefault(t *testing.T) {
 		t.Errorf("the default subnet is not named:\n%s", out)
 	}
 	ex, err := os.ReadFile(repoFile(t, "deploy/cirak-container/.env.example"))
-	if err != nil || !strings.Contains(string(ex), "CIRAK_SUBNET=10.30.0.0/24") || !strings.Contains(string(ex), "CIRAK_CONSOLE_PORT=8444") {
+	if err != nil || !strings.Contains(string(ex), "CIRAK_SUBNET=10.30.0.0/24") || !strings.Contains(string(ex), "CIRAK_CONSOLE_PORT=443") {
 		t.Errorf(".env.example no longer has the defaults this script checks: %v", err)
 	}
 }
@@ -531,5 +531,24 @@ func TestStepFourDisablesAllThreeAndItsWayBackWorksFromAnyLine(t *testing.T) {
 	s7 := section("### Step 7", "### Step 8")
 	if !strings.Contains(s7, "copy of step 2") {
 		t.Error("step 7's way back must use what step 2 copied")
+	}
+}
+
+// TRIAL-FIX-10 (#3171): the default port of the console is 443 (TRIAL-FIX-5), and the server of the move has Traefik on 443: the move gives another port with the flag, and says so in the plan and in the check.
+func TestTheMoveGivesTheConsoleAnotherPortThanTheDefaultWithTheFlag(t *testing.T) {
+	plan, err := os.ReadFile(repoFile(t, "docs/deploy/MOVE_TO_DOCKER.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(plan), "--console-port 8444") || !strings.Contains(string(plan), "default port of the console is 443") {
+		t.Error("the plan does not say that the move gives --console-port 8444 because 443 is Traefik's")
+	}
+	sh, err := os.ReadFile(repoFile(t, "scripts/ops/move-check.sh"))
+	if err != nil || !strings.Contains(string(sh), "CPORT=8444") || !strings.Contains(string(sh), "first-install.sh --console-port 8444") {
+		t.Errorf("move-check.sh does not name the port of the move: %v", err)
+	}
+	fi, err := os.ReadFile(repoFile(t, "deploy/cirak-container/first-install.sh"))
+	if err != nil || !strings.Contains(string(fi), "--console-port) CONSOLEPORT=") {
+		t.Errorf("first-install.sh takes no --console-port: %v", err)
 	}
 }

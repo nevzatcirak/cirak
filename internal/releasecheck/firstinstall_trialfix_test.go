@@ -114,6 +114,7 @@ func TestAStopAtAnyStepSaysWhichStepAndWhatIsMadeAndASecondRunFinishesWithoutMak
 			t.Fatalf("%s: the failing command did not stop the script:\n%s", st.step, out)
 		}
 		last := lastLine(out)
+		st.step = strings.ReplaceAll(st.step, "/run/cirak-ws-sock", filepath.Join(f.dir, "sockdir")) // the test's own directory (TRIAL-FIX-9)
 		if !strings.HasPrefix(last, "first-install: STOPPED at the step: "+st.step) || !strings.Contains(last, "Made so far, as written in "+filepath.Join(f.dir, ".first-install-made")) ||
 			!strings.Contains(last, "Run the same command again") || !strings.Contains(last, "bash first-install.sh undo") {
 			t.Errorf("%s: the last line is %q", st.step, last)
@@ -170,7 +171,8 @@ func TestTheAppArmorProfileIsLoadedBeforeItsFileIsMade(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	c := f.calls()
-	i, j := strings.Index(c, "apparmor_parser -r"), strings.Index(c, "install -m 0644")
+	k := strings.Index(c, "cirak-first-install-delegate.conf") // TRIAL-FIX-7: the delegation's own file is made before, with the same install
+	i, j := strings.Index(c, "apparmor_parser -r"), strings.Index(c[k+1:], "install -m 0644")+k+1
 	if i < 0 || j < 0 || i > j {
 		t.Errorf("the profile is not loaded before its file is made:\n%s", c)
 	}

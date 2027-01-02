@@ -160,6 +160,7 @@ func TestAnAccountOpensItsHostOnlyForAProfileThatHoldsItsKey(t *testing.T) {
 
 func TestTheProxyListOfAnOpenCodeTemplateHasTheAccountsHostsAndAnEmptyListIsRefusedInPlainWords(t *testing.T) {
 	r := newRig(t, nil)
+	r.p.cfg.OpenCode = &OpenCodeConfig{ExecRelay: true} // the switch is on
 	oc := workspace.Template{Harnesses: []string{"opencode"}}
 	plan := &profilePlan{data: profileWith(t, map[string]string{"deepseek": "deepseek_key"}, "deepseek_key")}
 	hosts, err := r.p.proxyHosts(oc, plan)
@@ -185,4 +186,25 @@ func TestTheProxyListOfAnOpenCodeTemplateHasTheAccountsHostsAndAnEmptyListIsRefu
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNoModelHost)
 	_, err = r.p.proxyHosts(workspace.Template{Harnesses: []string{"opencode"}}, nil)
 	wantErr(t, err, workspace.CodeForbidden, workspace.ReasonNoModelHost)
+}
+
+// OC-C1b (P2-1 of #3206): with the switch off (no OpenCodeConfig) the proxy's list is the one of rc.32 for every template: no account host is added, also for a template with both harnesses, and an
+// `opencode`-only template with no egress answers as it did (an empty list, no refusal of its own).
+func TestWithTheSwitchOffTheProxyListIsTheOneOfRc32ForEveryTemplate(t *testing.T) {
+	r := newRig(t, nil)
+	if r.p.cfg.OpenCode != nil {
+		t.Fatal("the rig has the switch on")
+	}
+	plan := &profilePlan{data: profileWith(t, map[string]string{"openai": "openai_key", "deepseek": "deepseek_key"}, "openai_key", "deepseek_key")}
+	for _, h := range [][]string{{"claudecode", "opencode"}, {"opencode"}, {"claudecode"}} {
+		tpl := workspace.Template{Harnesses: h, Egress: []string{"github.com"}}
+		got, err := r.p.proxyHosts(tpl, plan)
+		if err != nil || strings.Join(got, ",") != strings.Join(ProxyHosts(tpl), ",") {
+			t.Errorf("%v: %v %v, want %v", h, got, err, ProxyHosts(tpl))
+		}
+	}
+	got, err := r.p.proxyHosts(workspace.Template{Harnesses: []string{"opencode"}}, plan)
+	if err != nil || len(got) != 0 {
+		t.Errorf("an opencode-only template with no egress: %v %v (rc.32 gave an empty list and no refusal)", got, err)
+	}
 }

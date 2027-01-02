@@ -73,7 +73,8 @@ func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, p
 		}
 	}
 	list = d.frameRows(ctx, list, project)
-	now, waits := d.now(), waitingSessions(d.liveSessionRows(ctx)) // LIVE-NITS (#3100 item 4): who waits, from the same source as the live map's
+	now, swaits := d.now(), waitingSessions(d.liveSessionRows(ctx)) // LIVE-NITS (#3100 item 4): who waits, from the same source as the live map's
+	mwaits := waitingAgents(list, now)
 	f := &agentFrame{Label: l.T("frame.agents")}
 	pick := framePick(list.Rows, project)
 	for i, p := range list.Rows {
@@ -92,7 +93,7 @@ func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, p
 				fa := frameAgent{Href: agentHref(p.Name, w.Name, a.Name), Name: displayName(a.Name), Current: cur}
 				fa.FaceSrc, fa.Letter = agentFace(a.Name)
 				switch t := cleanJobTitle(a.Title); {
-				case a.Session != "" && waits[a.Session]:
+				case agentWaits(mwaits, swaits, p.Name, w.Name, a): // the one answer of "waits for you"
 					fa.Line = l.T("state.waiting")
 				case a.Running && runWords(l, a.RunStarted, now) != "":
 					fa.Line = l.T("frame.working", runWords(l, a.RunStarted, now))

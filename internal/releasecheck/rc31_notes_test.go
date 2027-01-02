@@ -147,19 +147,14 @@ func TestTheRc31PartNamesTheNumbersTheCodeHas(t *testing.T) {
 	rows := num(read(t, "internal/dashboard/home.go"), `const maxHomeRows = (\d+)`)
 	badge := num(read(t, "internal/dashboard/navigation.go"), `navBadgeMax\s*= (\d+)`)
 	diff := mcp.AgentDiffPageMax >> 10
-	css := read(t, "internal/dashboard/assets/dashboard.css")
-	wide := num(css, `@media \(min-width: (\d+)px\) \{\n\s*\.home-table \{ display: block`)
 	for _, w := range []string{
-		"at most " + rows + " rows", "`" + badge + "+`", "past " + wordOf(badge), "pages of at most " + strconv.Itoa(diff) + " KiB", "From " + wide + " pixels wide",
-		"Under 60 rem",
+		"at most " + rows + " rows", "`" + badge + "+`", "past " + wordOf(badge), "pages of at most " + strconv.Itoa(diff) + " KiB",
 	} {
 		if !strings.Contains(part, w) {
 			t.Errorf("the rc.31 part does not say %q, and the code has it so", w)
 		}
 	}
-	if !strings.Contains(css, "(max-width: 60rem)") {
-		t.Error("the bar of a phone is no longer under 60 rem")
-	}
+	// V6-1 (#3179): the part's words about the wide Home table and the 60 rem bar describe rc.31 as shipped; Home is now drawn again (768/1024) and the table is gone, so the code has no such numbers to compare with.
 	if n := len(regexp.MustCompile(`(?m)^[^\n]*\.svg$`).FindAllString(listFaces(t), -1)); n != 18 || !strings.Contains(part, "all eighteen") {
 		t.Errorf("the part says all eighteen faces and the folder has %d", n)
 	}

@@ -96,6 +96,7 @@ var classes = map[string]KeyClass{
 	"workspace.docker.state_volume":            {Class: ClassSignIn5, Why: "State place."},
 	"workspace.docker.apps_volume":             {Class: ClassSignIn5, Why: "State place."},
 	"workspace.docker.daemon_uid":              {Class: ClassSignIn5, Why: "The operator's word about the daemon; a wrong value breaks a check."},
+	"workspace.docker.uid_map":                 {Class: ClassSignIn5, Why: "The operator's word about the daemon's user map; a wrong one is refused by the proof on the first workspace."},
 	"workspace.docker.mode":                    {Class: ClassSignIn5, Why: "Changes the daemon trust model."},
 	"workspace.apps_dir":                       {Class: ClassSignIn5, Why: "State path."},
 	"workspace.egress_proxy_image":             {Class: ClassSignIn5, Why: "Changes the program that filters network access."},

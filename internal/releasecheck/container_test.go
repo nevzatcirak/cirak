@@ -486,6 +486,7 @@ func TestTheTrialWorkflowBuildsForItsOwnRunnerOnly(t *testing.T) {
 		"a push elsewhere":                      {"docker push -q 127.0.0.1:5000/cirak:one", "docker push -q ghcr.io/x/cirak:one"},
 		"a push without its host":               {"docker push -q 127.0.0.1:5000/cirak:two", "docker push -q x/cirak:two"},
 		"a worker push elsewhere":               {"docker push -q 127.0.0.1:5001/cirak-worker:one", "docker push -q registry.example.com/cirak-worker:one"},
+		"an egress proxy push elsewhere":        {"docker push -q 127.0.0.1:5001/cirak-egress-proxy:one", "docker push -q registry.example.com/cirak-egress-proxy:one"},
 		"a worker push to the runner's address": {"docker push -q 127.0.0.1:5001/cirak-worker:one", "docker push -q 10.0.0.1:5001/cirak-worker:one"},
 		"a second trigger":                      {"  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"},
 		"a write right":                         {"  contents: read\n", "  contents: read\n  packages: write\n"},
@@ -525,7 +526,7 @@ func trialProblems(src string) []string {
 	for _, l := range strings.Split(src, "\n") {
 		t := strings.TrimSpace(l)
 		// every push goes through the runner's own loopback: the Bridge image to the first registry, the worker image (TRIAL-D244) to the second, which also listens on the runner's address for the rootless daemon
-		if strings.Contains(l, "docker push") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5000/cirak:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-worker:") {
+		if strings.Contains(l, "docker push") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5000/cirak:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-worker:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-egress-proxy:") { // TRIAL-FIX-6 (#3122): the egress proxy's image (TRIAL-FIX-4, #3106) goes to the same runner-local registry as the worker's
 			out = append(out, fmt.Sprintf("the trial pushes elsewhere: %q", strings.TrimSpace(l)))
 		}
 	}
@@ -661,22 +662,22 @@ func TestContainerfilePinsTheDownloadHardeningLines(t *testing.T) {
 
 // P3-3: a named volume on a path absent from the image is created root-owned, so the state directory is created in the image for the numeric user.
 func TestContainerfileCreatesTheStateDirectoryForTheNumericUser(t *testing.T) {
-	var user, stateCopy string
+	var user, stateRun string
 	for _, l := range containerInstructions(read(t, containerFile)) {
 		switch l.op {
 		case "USER":
 			user = l.args
-		case "COPY":
+		case "RUN": // TRIAL-FIX-5 (#3113): the folders are made by `install -d -m -o -g`, not copied (a COPY --chmod never changes the folder it copies to)
 			if strings.Contains(l.args, "/var/lib/cirak") {
-				stateCopy = l.args
+				stateRun = l.args
 			}
 		}
 	}
-	if user == "" || stateCopy == "" {
-		t.Fatalf("user %q, state copy %q", user, stateCopy)
+	if user == "" || stateRun == "" {
+		t.Fatalf("user %q, state folders %q", user, stateRun)
 	}
-	if !strings.Contains(stateCopy, "--chown="+user) || !strings.Contains(stateCopy, "--from=fetch") {
-		t.Errorf("the state directory is not created owned by the user %s: COPY %s", user, stateCopy)
+	if !strings.Contains(stateRun, "install -d -m 0755 -o 65532 -g 65532 /var/lib/cirak ") || user != "65532:65532" {
+		t.Errorf("the state directory is not created owned by the user %s: RUN %s", user, stateRun)
 	}
 	if doc := read(t, containerDoc); !strings.Contains(doc, "/var/lib/cirak") || !strings.Contains(doc, "owned by 65532") {
 		t.Errorf("the doc does not say who owns the state volume's directory")
@@ -804,7 +805,7 @@ func TestTheReadmeAndTheContainerPageSayWhatTheDockerWayIsAndHowToUpgradeIt(t *t
 		t.Fatal("the README has no Docker section")
 	}
 	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
-	for _, want := range []string{"no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "one-time setup code", "https://localhost:8444"} {
+	for _, want := range []string{"no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "one-time setup code", "https://localhost"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the README's Docker section lacks %q", want)
 		}

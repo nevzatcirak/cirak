@@ -119,6 +119,7 @@ var Keys = []Key{
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
 	{Path: "workspace.docker.state_volume", Env: "CIRAK_WORKSPACE_DOCKER_STATE_VOLUME", Guarded: true},      // DOCKER-1b (ADR-038 A17 2.2a): volume mode, the named volume that holds the state tree
 	{Path: "workspace.docker.apps_volume", Env: "CIRAK_WORKSPACE_DOCKER_APPS_VOLUME", Guarded: true},        // DOCKER-1b: the named volume that holds Cirak's parts
+	{Path: "workspace.docker.uid_map", Env: "CIRAK_WORKSPACE_DOCKER_UID_MAP", Guarded: true},                // D256: the daemon's user map as the operator states it (Cirak in a container cannot read it from /proc)
 	{Path: "workspace.docker.daemon_uid", Env: "CIRAK_WORKSPACE_DOCKER_DAEMON_UID", Guarded: true},          // D189: the daemon's uid is the operator's word (filtered mode)
 	{Path: "workspace.docker.mode", Env: "CIRAK_WORKSPACE_DOCKER_MODE", Guarded: true, Default: "rootless"}, // DOCKER-1 DF-2 (ADR-038 A17 2.4): rootless, or filtered (the socket is a filter's)
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
