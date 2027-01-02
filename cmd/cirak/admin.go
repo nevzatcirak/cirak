@@ -170,6 +170,20 @@ func (s sumStatus) UnresolvedExited() []execution.UnresolvedRun {
 	return nil
 }
 
+// InFlightRuns combines the bounded in-flight lists of both reporters, capped at the server bound.
+func (s sumStatus) InFlightRuns() []execution.InFlightRun {
+	var out []execution.InFlightRun
+	for _, r := range s {
+		if u, ok := r.(admin.InFlightRunReporter); ok {
+			out = append(out, u.InFlightRuns()...)
+			if len(out) >= execution.MaxInFlightListed {
+				return out[:execution.MaxInFlightListed]
+			}
+		}
+	}
+	return out
+}
+
 // adminConfigSocket is the production fromConfig of release-guard: the effective configuration as `cirak status` loads it (flag-less, the usual discovery). It reads
 // the socket path only.
 func adminConfigSocket(env func(string) string) func() (string, string, error) {

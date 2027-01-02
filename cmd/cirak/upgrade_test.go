@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/release"
 	"github.com/nevzatcirak/cirak/internal/release/releasetest"
 )
@@ -35,25 +36,27 @@ const testIdentity = "https://github.com/nevzatcirak/cirak/.github/workflows/rel
 const testIssuer = "https://token.actions.githubusercontent.com"
 
 type upHarness struct {
-	t        *testing.T
-	base     string
-	home     string
-	exe      string
-	relDir   string
-	out      bytes.Buffer
-	errb     bytes.Buffer
-	stdin    string
-	isTTY    bool
-	goos     string
-	goarch   string
-	uid      int
-	env      map[string]string
-	version  string
-	newVer   string
-	serving  string
-	inFlight int
-	probeErr error
-	socket   string
+	t            *testing.T
+	base         string
+	home         string
+	exe          string
+	relDir       string
+	out          bytes.Buffer
+	errb         bytes.Buffer
+	stdin        string
+	isTTY        bool
+	goos         string
+	goarch       string
+	uid          int
+	env          map[string]string
+	version      string
+	newVer       string
+	serving      string
+	inFlight     int
+	inFlightRuns []execution.InFlightRun
+	probeUnres   []execution.UnresolvedRun
+	probeErr     error
+	socket       string
 
 	stopCalls  int
 	startCalls int
@@ -110,7 +113,7 @@ func (h *upHarness) deps() upgradeDeps {
 			if h.probeErr != nil {
 				return admin.Report{}, h.probeErr
 			}
-			return admin.Report{Protocol: 1, Version: h.serving, Status: admin.Status{InFlight: h.inFlight}}, nil
+			return admin.Report{Protocol: 1, Version: h.serving, Status: admin.Status{InFlight: h.inFlight, InFlightRuns: h.inFlightRuns, Unresolved: h.probeUnres}}, nil
 		},
 		stop: func(context.Context) error {
 			h.stopCalls++
